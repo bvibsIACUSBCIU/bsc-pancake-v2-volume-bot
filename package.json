@@ -1,0 +1,19 @@
+{
+  "name": "bsc-pancake-v2-volume-bot",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n SERVER,WEB -c cyan,green \"npm run dev --workspace=apps/server\" \"npm run dev --workspace=apps/web\"",
+    "build": "npm run build --workspace=apps/web && npm run build --workspace=apps/server",
+    "start": "npm run start --workspace=apps/server",
+    "test": "npm run test --workspace=apps/server",
+    "typecheck": "npm run typecheck --workspace=apps/server && npm run typecheck --workspace=apps/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
