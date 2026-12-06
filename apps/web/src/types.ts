@@ -26,6 +26,13 @@ export interface TradingConfig {
   autoFundTargetTokenA: string;
   autoFundMinTokenB: string;
   autoFundTargetTokenB: string;
+  balanceWindowMinutes: number;
+  windowBalanceStrengthPct: number;
+  useFeeOnTransferRouter: boolean;
+  tokenABuyTaxBps: number;
+  tokenASellTaxBps: number;
+  tokenBBuyTaxBps: number;
+  tokenBSellTaxBps: number;
 }
 
 export interface TokenMeta {
@@ -110,6 +117,14 @@ export interface EngineLog {
   message: string;
 }
 
+export interface WindowBalanceStats {
+  windowMinutes: number;
+  buyTokenA: string;
+  sellTokenA: string;
+  netTokenA: string;
+  tradeCount: number;
+}
+
 export interface OverviewResponse {
   env: {
     configured: boolean;
@@ -134,6 +149,7 @@ export interface OverviewResponse {
   };
   config: TradingConfig;
   dailyStats: DailyStats;
+  windowStats: WindowBalanceStats;
   pool: PoolSnapshot | null;
   funder: FunderSnapshot;
 }

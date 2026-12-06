@@ -5,6 +5,7 @@ import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import { loadEnvConfig, REPO_ROOT } from './config/env.js';
 import { LocalStore } from './store/storage.js';
+import { WalletStore } from './store/walletStore.js';
 import { PancakeService } from './chain/pancakeService.js';
 import { TradingEngine } from './engine/tradingEngine.js';
 import { registerApiRoutes } from './api/routes.js';
@@ -12,8 +13,9 @@ import { registerApiRoutes } from './api/routes.js';
 async function bootstrap(): Promise<void> {
   const env = loadEnvConfig();
   const store = new LocalStore();
-  const pancake = new PancakeService(env);
-  const engine = new TradingEngine(env, store, pancake);
+  const walletStore = new WalletStore(env);
+  const pancake = new PancakeService(env, walletStore);
+  const engine = new TradingEngine(env, store, walletStore, pancake);
 
   const app = Fastify({ logger: false });
 
@@ -48,15 +50,10 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // 启动时尝试刷新一次链上快照（若尚未配置 .env 也不会阻塞服务启动）
-  if (pancake.isConfigured()) {
-    engine.refreshChainState().catch((err) => {
-      console.warn('[初始化链上查询警告]', err instanceof Error ? err.message : String(err));
-    });
-  } else {
-    // 填充占位钱包列表（如已配置部分私钥）
-    engine.refreshChainState().catch(() => undefined);
-  }
+  // 启动时尝试刷新一次链上快照（若尚未配置也不阻塞服务启动）
+  engine.refreshChainState().catch((err) => {
+    console.warn('[初始化链上查询警告]', err instanceof Error ? err.message : String(err));
+  });
 
   const shutdown = async () => {
     engine.stop('进程退出');

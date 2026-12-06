@@ -29,6 +29,13 @@ export const DEFAULT_TRADING_CONFIG: TradingConfig = {
   autoFundTargetTokenA: '50',
   autoFundMinTokenB: '10',
   autoFundTargetTokenB: '50',
+  balanceWindowMinutes: 60,
+  windowBalanceStrengthPct: 80,
+  useFeeOnTransferRouter: true,
+  tokenABuyTaxBps: 100,
+  tokenASellTaxBps: 100,
+  tokenBBuyTaxBps: 0,
+  tokenBSellTaxBps: 0,
 };
 
 const positiveDecimalString = z.string().refine(
@@ -83,6 +90,13 @@ export const tradingConfigSchema = z
     autoFundTargetTokenA: nonNegativeDecimalString,
     autoFundMinTokenB: nonNegativeDecimalString,
     autoFundTargetTokenB: nonNegativeDecimalString,
+    balanceWindowMinutes: z.number().int().min(1).max(1440),
+    windowBalanceStrengthPct: z.number().min(0).max(100),
+    useFeeOnTransferRouter: z.boolean(),
+    tokenABuyTaxBps: z.number().int().min(0).max(3000),
+    tokenASellTaxBps: z.number().int().min(0).max(3000),
+    tokenBBuyTaxBps: z.number().int().min(0).max(3000),
+    tokenBSellTaxBps: z.number().int().min(0).max(3000),
   })
   .refine((cfg) => Number(cfg.minTradeAmount) <= Number(cfg.maxTradeAmount), {
     message: '单笔最小金额不能大于单笔最大金额',

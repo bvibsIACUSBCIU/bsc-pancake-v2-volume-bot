@@ -26,6 +26,13 @@ export interface TradingConfig {
   autoFundTargetTokenA: string;
   autoFundMinTokenB: string;
   autoFundTargetTokenB: string;
+  balanceWindowMinutes: number;
+  windowBalanceStrengthPct: number;
+  useFeeOnTransferRouter: boolean;
+  tokenABuyTaxBps: number;
+  tokenASellTaxBps: number;
+  tokenBBuyTaxBps: number;
+  tokenBSellTaxBps: number;
 }
 
 export interface TokenMeta {
@@ -124,6 +131,14 @@ export interface EnvValidationResult {
   funderConfigured: boolean;
 }
 
+export interface WindowBalanceStats {
+  windowMinutes: number;
+  buyTokenA: string;
+  sellTokenA: string;
+  netTokenA: string;
+  tradeCount: number;
+}
+
 export interface OverviewResponse {
   env: EnvValidationResult;
   engine: {
@@ -136,6 +151,7 @@ export interface OverviewResponse {
   };
   config: TradingConfig;
   dailyStats: DailyStats;
+  windowStats: WindowBalanceStats;
   pool: PoolSnapshot | null;
   funder: FunderSnapshot;
 }

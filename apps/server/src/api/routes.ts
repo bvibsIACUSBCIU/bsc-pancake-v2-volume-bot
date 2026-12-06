@@ -1,7 +1,33 @@
 import type { FastifyInstance } from 'fastify';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { tradingConfigSchema, LocalStore } from '../store/storage.js';
 import { TradingEngine } from '../engine/tradingEngine.js';
+
+const importWalletsSchema = z.object({
+  keysText: z.string().min(1, '请填入至少一个私钥'),
+  mode: z.enum(['append', 'replace']).default('append'),
+});
+
+const removeWalletsSchema = z.object({
+  addresses: z.array(z.string()).min(1, '请选择要移除的钱包'),
+});
+
+const setFunderSchema = z.object({
+  privateKey: z.string().nullable(),
+});
+
+const transferSchema = z.object({
+  walletIndices: z.array(z.number().int().positive()).min(1, '请选择至少一个目标钱包'),
+  asset: z.enum(['BNB', 'TOKEN_A', 'TOKEN_B']),
+  amount: z.string().refine((v) => Number(v) > 0, '数量必须大于 0'),
+  mode: z.enum(['FIXED', 'TOP_UP_TO']).default('FIXED'),
+});
+
+const collectSchema = z.object({
+  walletIndices: z.array(z.number().int().positive()).min(1, '请选择至少一个待归集钱包'),
+  asset: z.enum(['BNB', 'TOKEN_A', 'TOKEN_B']),
+  leaveAmount: z.string().refine((v) => Number(v) >= 0, '保留数量不能为负数'),
+});
 
 export function registerApiRoutes(
   app: FastifyInstance,
@@ -77,6 +103,16 @@ export function registerApiRoutes(
     }
   });
 
+  app.post('/api/pool/detect-tax', async (_req, reply) => {
+    try {
+      return await engine.detectPoolTaxes();
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : '探测税率失败',
+      });
+    }
+  });
+
   app.get('/api/wallets', async () => {
     return engine.getWalletsCached();
   });
@@ -95,10 +131,46 @@ export function registerApiRoutes(
     }
   });
 
+  app.post('/api/wallets/import', async (req, reply) => {
+    try {
+      const body = importWalletsSchema.parse(req.body);
+      const rawKeys = body.keysText
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return await engine.importWallets(rawKeys, body.mode);
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : '导入钱包失败',
+      });
+    }
+  });
+
+  app.post('/api/wallets/remove', async (req, reply) => {
+    try {
+      const body = removeWalletsSchema.parse(req.body);
+      return await engine.removeWallets(body.addresses);
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : '移除钱包失败',
+      });
+    }
+  });
+
+  app.post('/api/wallets/funder', async (req, reply) => {
+    try {
+      const body = setFunderSchema.parse(req.body);
+      return await engine.setFunderPrivateKey(body.privateKey);
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : '设置补给主钱包失败',
+      });
+    }
+  });
+
   app.post('/api/wallets/approve', async (_req, reply) => {
     try {
-      const res = await engine.approveAllWallets();
-      return res;
+      return await engine.approveAllWallets();
     } catch (err) {
       return reply.status(400).send({
         error: err instanceof Error ? err.message : '批量授权失败',
@@ -108,8 +180,7 @@ export function registerApiRoutes(
 
   app.post('/api/wallets/fund', async (_req, reply) => {
     try {
-      const res = await engine.fundLowGasWallets();
-      return res;
+      return await engine.fundLowGasWallets();
     } catch (err) {
       return reply.status(400).send({
         error: err instanceof Error ? err.message : 'Gas 补给失败',
@@ -119,11 +190,34 @@ export function registerApiRoutes(
 
   app.post('/api/wallets/fund-tokens', async (_req, reply) => {
     try {
-      const res = await engine.fundLowTokenWallets();
-      return res;
+      return await engine.fundLowTokenWallets();
     } catch (err) {
       return reply.status(400).send({
         error: err instanceof Error ? err.message : 'AB 代币补给失败',
+      });
+    }
+  });
+
+  app.post('/api/wallets/transfer', async (req, reply) => {
+    try {
+      const body = transferSchema.parse(req.body);
+      const results = await engine.transferFromFunder(body);
+      return { results };
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : '主动转账失败',
+      });
+    }
+  });
+
+  app.post('/api/wallets/collect', async (req, reply) => {
+    try {
+      const body = collectSchema.parse(req.body);
+      const results = await engine.collectToFunder(body);
+      return { results };
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : '钱包归集失败',
       });
     }
   });

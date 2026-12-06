@@ -95,9 +95,6 @@ export function loadEnvConfig(): LoadedEnv {
   if (pairRaw && !isValidNonZeroAddress(pairRaw)) {
     missingItems.push('PAIR_ADDRESS 格式无效（可留空自动推导）');
   }
-  if (rawKeys.length === 0) {
-    missingItems.push('WALLET_PRIVATE_KEYS 尚未配置有效私钥（建议配置 10 个钱包）');
-  }
 
   const configured = missingItems.length === 0;
 

@@ -1,29 +1,33 @@
 import React from 'react';
-import { Lock, Save, RotateCcw } from 'lucide-react';
+import { Lock, Save, RotateCcw, SearchCheck } from 'lucide-react';
 import type { PoolSnapshot, TradingConfig } from '../types';
 
 interface ConfigPanelProps {
   draft: TradingConfig;
   dirty: boolean;
   saving: boolean;
+  detectingTax: boolean;
   funderConfigured: boolean;
   pool: PoolSnapshot | null;
   onChange: (next: TradingConfig) => void;
   onSave: () => void;
   onReset: () => void;
   onLockPrice: () => void;
+  onDetectTax: () => void;
 }
 
 export const ConfigPanel: React.FC<ConfigPanelProps> = ({
   draft,
   dirty,
   saving,
+  detectingTax,
   funderConfigured,
   pool,
   onChange,
   onSave,
   onReset,
   onLockPrice,
+  onDetectTax,
 }) => {
   const symA = pool?.tokenA.symbol || 'Token A';
   const symB = pool?.tokenB.symbol || 'Token B';
@@ -38,7 +42,7 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
         <div>
           <h2 className="text-base font-semibold text-slate-100">交易与自动平衡策略参数</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            修改并保存后将立即应用到下一笔交易；首次验证建议保持 Dry-Run 模拟模式开启。
+            修改并保存后立即生效；含买卖税代币（如 1%）请确保开启“兼容转账税路由”并填好对应税率。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -91,7 +95,9 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
               <label className="mb-1 block text-xs text-slate-400">成交量统计口径</label>
               <select
                 value={draft.volumeQuote}
-                onChange={(e) => setField('volumeQuote', e.target.value as TradingConfig['volumeQuote'])}
+                onChange={(e) =>
+                  setField('volumeQuote', e.target.value as TradingConfig['volumeQuote'])
+                }
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
               >
                 <option value="TOKEN_B">{symB} (Token B)</option>
@@ -118,12 +124,48 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
               />
             </div>
           </div>
+
+          {/* 周期内 A 买入卖出动态平衡 */}
+          <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs text-slate-400">
+                动态平衡时间周期 (分钟)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={draft.balanceWindowMinutes}
+                onChange={(e) => setField('balanceWindowMinutes', Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                在该窗口内使 {symA} 买入量与卖出量动态近似相等
+              </p>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-slate-400">
+                窗口平衡纠偏强度 ({draft.windowBalanceStrengthPct}%)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={draft.windowBalanceStrengthPct}
+                onChange={(e) => setField('windowBalanceStrengthPct', Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                越高则越强力拉平周期内净买卖差，同时保持有买有卖
+              </p>
+            </div>
+          </div>
         </section>
 
         {/* 分组2：单笔金额与执行频率 */}
         <section className="space-y-4 rounded-lg border border-slate-800/80 bg-slate-950/50 p-4">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            2. 单笔金额与执行频率
+            2. 单笔金额、频率与代币税率
           </h3>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -169,6 +211,88 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
               />
             </div>
           </div>
+
+          <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.useFeeOnTransferRouter}
+                  onChange={(e) => setField('useFeeOnTransferRouter', e.target.checked)}
+                  className="h-4 w-4 accent-emerald-500"
+                />
+                <span className="text-xs font-medium text-slate-200">
+                  启用兼容转账税路由 (SupportingFeeOnTransfer)
+                </span>
+              </label>
+              <button
+                type="button"
+                disabled={detectingTax || !pool}
+                onClick={onDetectTax}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+              >
+                <SearchCheck className="h-3.5 w-3.5" />
+                {detectingTax ? '探测中...' : '自动探测税率'}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">
+                  {symA} 买税 ({(draft.tokenABuyTaxBps / 100).toFixed(2)}%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={3000}
+                  value={draft.tokenABuyTaxBps}
+                  onChange={(e) => setField('tokenABuyTaxBps', Number(e.target.value))}
+                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">
+                  {symA} 卖税 ({(draft.tokenASellTaxBps / 100).toFixed(2)}%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={3000}
+                  value={draft.tokenASellTaxBps}
+                  onChange={(e) => setField('tokenASellTaxBps', Number(e.target.value))}
+                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">
+                  {symB} 买税 ({(draft.tokenBBuyTaxBps / 100).toFixed(2)}%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={3000}
+                  value={draft.tokenBBuyTaxBps}
+                  onChange={(e) => setField('tokenBBuyTaxBps', Number(e.target.value))}
+                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">
+                  {symB} 卖税 ({(draft.tokenBSellTaxBps / 100).toFixed(2)}%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={3000}
+                  value={draft.tokenBSellTaxBps}
+                  onChange={(e) => setField('tokenBSellTaxBps', Number(e.target.value))}
+                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              单位为 bps（100 bps = 1%）。系统将在计算最小成交量时自动扣除「买卖税 + 滑点」。
+            </p>
+          </div>
         </section>
 
         {/* 分组3：滑点、冲击与 Gas 风控 */}
@@ -179,7 +303,7 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs text-slate-400">
-                最大滑点 (bps，当前 {(draft.maxSlippageBps / 100).toFixed(2)}%)
+                额外滑点容忍 (bps，当前 {(draft.maxSlippageBps / 100).toFixed(2)}%)
               </label>
               <input
                 type="number"
@@ -236,16 +360,16 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
           </label>
         </section>
 
-        {/* 分组4：三层自动平衡策略 */}
+        {/* 分组4：三层自动平衡与补给策略 */}
         <section className="space-y-4 rounded-lg border border-slate-800/80 bg-slate-950/50 p-4">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            4. 自动平衡策略
+            4. 池价锚定与主钱包自动补给
           </h3>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs text-slate-400">
-                单钱包单边最低占比 (%)
+                单钱包单边顺向偏好阈值 (%)
               </label>
               <input
                 type="number"
@@ -284,19 +408,19 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
                 className="h-4 w-4 accent-emerald-500"
               />
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
               <input
                 type="text"
                 placeholder="留空则在首次读取池子时自动锁定"
                 value={draft.referencePriceAInB}
                 onChange={(e) => setField('referencePriceAInB', e.target.value)}
-                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none sm:flex-1"
               />
               <button
                 type="button"
                 onClick={onLockPrice}
                 disabled={!pool}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40"
               >
                 <Lock className="h-3 w-3" />
                 锁定当前池价
@@ -309,7 +433,7 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
               <div>
                 <div className="text-xs font-medium text-slate-200">自动补给低 Gas 钱包</div>
                 <div className="text-[11px] text-slate-400">
-                  {funderConfigured ? '已配置补给主钱包' : '未配置 FUNDER_PRIVATE_KEY'}
+                  {funderConfigured ? '已配置补给主钱包' : '请先在钱包页面配置主钱包'}
                 </div>
               </div>
               <input
@@ -341,7 +465,7 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
                 <div className="text-[11px] text-slate-400">
                   {funderConfigured
                     ? '实盘轮询时自动检测并由补给主钱包转入缺失代币'
-                    : '未配置 FUNDER_PRIVATE_KEY'}
+                    : '请先配置补给主钱包'}
                 </div>
               </div>
               <input
@@ -355,9 +479,7 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  {symA} 触发补给下限
-                </label>
+                <label className="mb-1 block text-xs text-slate-400">{symA} 触发补给下限</label>
                 <input
                   type="text"
                   disabled={!funderConfigured}
@@ -367,9 +489,7 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  {symA} 补给目标余额
-                </label>
+                <label className="mb-1 block text-xs text-slate-400">{symA} 补给目标余额</label>
                 <input
                   type="text"
                   disabled={!funderConfigured}
@@ -379,9 +499,7 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  {symB} 触发补给下限
-                </label>
+                <label className="mb-1 block text-xs text-slate-400">{symB} 触发补给下限</label>
                 <input
                   type="text"
                   disabled={!funderConfigured}
@@ -391,9 +509,7 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  {symB} 补给目标余额
-                </label>
+                <label className="mb-1 block text-xs text-slate-400">{symB} 补给目标余额</label>
                 <input
                   type="text"
                   disabled={!funderConfigured}

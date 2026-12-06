@@ -1,7 +1,14 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { PancakeService } from '../chain/pancakeService.js';
+import {
+  PancakeService,
+  type BatchTxItemResult,
+  type DetectedTaxResult,
+  type TransferAsset,
+} from '../chain/pancakeService.js';
+import { isDeterministicRevertError } from '../chain/rpcClient.js';
 import { createEmptyDailyStats, getLocalDateKey, LocalStore } from '../store/storage.js';
+import type { WalletStore } from '../store/walletStore.js';
 import type {
   DailyStats,
   EngineLog,
@@ -11,18 +18,27 @@ import type {
   TradeRecord,
   TradingConfig,
   WalletSnapshot,
+  WindowBalanceStats,
 } from '../types.js';
 import type { LoadedEnv } from '../config/env.js';
 import { decideTradePlan, needsTokenTopUp } from './strategy.js';
 
+interface WindowTradePoint {
+  ts: number;
+  side: 'BUY_A' | 'SELL_A';
+  tokenAAmount: number;
+}
+
 export class TradingEngine extends EventEmitter {
   private readonly env: LoadedEnv;
   private readonly store: LocalStore;
+  private readonly walletStore: WalletStore;
   private readonly pancake: PancakeService;
 
   private config: TradingConfig;
   private dailyStats: DailyStats;
   private walletStats: Record<string, { tradeCount: number; lastTradeAt: string | null }>;
+  private recentWindowTrades: WindowTradePoint[] = [];
 
   private running = false;
   private busy = false;
@@ -42,15 +58,65 @@ export class TradingEngine extends EventEmitter {
     tokenBBalance: '0',
   };
 
-  constructor(env: LoadedEnv, store: LocalStore, pancake: PancakeService) {
+  constructor(
+    env: LoadedEnv,
+    store: LocalStore,
+    walletStore: WalletStore,
+    pancake: PancakeService
+  ) {
     super();
     this.env = env;
     this.store = store;
+    this.walletStore = walletStore;
     this.pancake = pancake;
     this.config = store.loadConfig();
     const state = store.loadState();
     this.dailyStats = state.dailyStats;
     this.walletStats = state.walletStats;
+    this.seedWindowTradesFromDisk();
+  }
+
+  private seedWindowTradesFromDisk(): void {
+    const recent = this.store.readRecentTrades(500);
+    const points: WindowTradePoint[] = [];
+    for (const t of recent) {
+      if (t.status !== 'SUCCESS') continue;
+      const ts = Date.parse(t.timestamp);
+      if (!Number.isFinite(ts)) continue;
+      const tokenAAmount = t.side === 'SELL_A' ? Number(t.amountIn) : Number(t.amountOut);
+      if (Number.isFinite(tokenAAmount) && tokenAAmount > 0) {
+        points.push({ ts, side: t.side, tokenAAmount });
+      }
+    }
+    this.recentWindowTrades = points.sort((a, b) => a.ts - b.ts);
+  }
+
+  getWindowStats(): WindowBalanceStats {
+    const windowMs = Math.max(1, this.config.balanceWindowMinutes) * 60_000;
+    const cutoff = Date.now() - windowMs;
+    // 清理过旧数据（保留最多 24 小时以免周期调大后丢失）
+    const maxRetainCutoff = Date.now() - 24 * 60 * 60_000;
+    if (this.recentWindowTrades.length > 0 && this.recentWindowTrades[0].ts < maxRetainCutoff) {
+      this.recentWindowTrades = this.recentWindowTrades.filter((p) => p.ts >= maxRetainCutoff);
+    }
+
+    let buyTokenA = 0;
+    let sellTokenA = 0;
+    let tradeCount = 0;
+    for (const p of this.recentWindowTrades) {
+      if (p.ts < cutoff) continue;
+      tradeCount += 1;
+      if (p.side === 'BUY_A') buyTokenA += p.tokenAAmount;
+      else sellTokenA += p.tokenAAmount;
+    }
+
+    return {
+      windowMinutes: this.config.balanceWindowMinutes,
+      buyTokenA: buyTokenA.toFixed(4),
+      sellTokenA: sellTokenA.toFixed(4),
+      netTokenA: (buyTokenA - sellTokenA).toFixed(4),
+      tradeCount,
+    };
   }
 
   private emitLog(level: EngineLog['level'], message: string): void {
@@ -85,7 +151,7 @@ export class TradingEngine extends EventEmitter {
     this.config = this.store.saveConfig(next);
     this.emitLog(
       'INFO',
-      `策略参数已更新（模式: ${this.config.dryRun ? 'Dry-Run模拟' : '实盘上链'}，每日目标: ${this.config.dailyTargetVolume} ${this.config.volumeQuote}）`
+      `策略参数已更新（模式: ${this.config.dryRun ? 'Dry-Run模拟' : '实盘上链'}，平衡周期: ${this.config.balanceWindowMinutes} 分钟）`
     );
     this.emit('overview', this.getOverview());
     return this.config;
@@ -94,7 +160,7 @@ export class TradingEngine extends EventEmitter {
   getOverview(): OverviewResponse {
     this.rollDailyStatsIfNeeded();
     return {
-      env: this.env.validation,
+      env: this.pancake.getEnvValidation(),
       engine: {
         running: this.running,
         busy: this.busy,
@@ -105,6 +171,7 @@ export class TradingEngine extends EventEmitter {
       },
       config: this.config,
       dailyStats: this.dailyStats,
+      windowStats: this.getWindowStats(),
       pool: this.poolSnapshot,
       funder: this.funderSnapshot,
     };
@@ -119,7 +186,7 @@ export class TradingEngine extends EventEmitter {
     wallets: WalletSnapshot[];
     funder: FunderSnapshot;
   }> {
-    if (!this.pancake.isConfigured()) {
+    if (!this.pancake.areContractsConfigured()) {
       this.walletsSnapshot = this.pancake.getWalletsMeta().map((w) => ({
         index: w.index,
         address: w.address,
@@ -136,6 +203,8 @@ export class TradingEngine extends EventEmitter {
         lastTradeAt: this.walletStats[w.address.toLowerCase()]?.lastTradeAt ?? null,
         status: 'LOW_GAS',
       }));
+      this.emit('overview', this.getOverview());
+      this.emit('wallets', this.walletsSnapshot);
       return {
         pool: null,
         wallets: this.walletsSnapshot,
@@ -144,14 +213,13 @@ export class TradingEngine extends EventEmitter {
     }
 
     const pool = await this.pancake.getPoolSnapshot();
-    const [wallets, funder] = await Promise.all([
-      this.pancake.getWalletsSnapshot(this.config, pool, this.walletStats),
-      this.pancake.getFunderSnapshot(),
-    ]);
+    const wallets = await this.pancake.getWalletsSnapshot(this.config, pool, this.walletStats);
+    const funder = await this.pancake.getFunderSnapshot();
 
     this.poolSnapshot = pool;
     this.walletsSnapshot = wallets;
     this.funderSnapshot = funder;
+    this.lastError = null;
 
     if (this.config.priceAnchorEnabled && !this.config.referencePriceAInB) {
       this.config = this.store.saveConfig({
@@ -164,6 +232,39 @@ export class TradingEngine extends EventEmitter {
     this.emit('overview', this.getOverview());
     this.emit('wallets', this.walletsSnapshot);
     return { pool, wallets, funder };
+  }
+
+  async importWallets(
+    rawKeys: string[],
+    mode: 'append' | 'replace'
+  ): Promise<{ importedCount: number; skippedInvalid: number; duplicates: number; totalCount: number }> {
+    const res = this.walletStore.importPrivateKeys(rawKeys, mode);
+    this.emitLog(
+      'INFO',
+      `钱包导入完成：新增 ${res.importedCount} 个，重复跳过 ${res.duplicates} 个，无效 ${res.skippedInvalid} 条，当前共 ${res.totalCount} 个交易钱包`
+    );
+    await this.refreshChainState().catch(() => undefined);
+    return res;
+  }
+
+  async removeWallets(addresses: string[]): Promise<{ removed: number; totalCount: number }> {
+    const removed = this.walletStore.removeWallets(addresses);
+    const totalCount = this.walletStore.getWallets().length;
+    if (removed > 0) {
+      this.emitLog('INFO', `已移除 ${removed} 个交易钱包，当前剩余 ${totalCount} 个`);
+      await this.refreshChainState().catch(() => undefined);
+    }
+    return { removed, totalCount };
+  }
+
+  async setFunderPrivateKey(privateKey: string | null): Promise<{ address: string | null }> {
+    const addr = this.walletStore.setFunderPrivateKey(privateKey);
+    this.emitLog(
+      'INFO',
+      addr ? `补给主钱包已更新为 ${addr}` : '已清除本地配置的补给主钱包私钥'
+    );
+    await this.refreshChainState().catch(() => undefined);
+    return { address: addr };
   }
 
   async approveAllWallets(): Promise<{ approvedWallets: number; txHashes: string[] }> {
@@ -191,7 +292,7 @@ export class TradingEngine extends EventEmitter {
       throw new Error('环境尚未完成配置');
     }
     if (!this.pancake.getFunderAddress()) {
-      throw new Error('未配置 FUNDER_PRIVATE_KEY，无法执行自动补给');
+      throw new Error('未配置补给主钱包私钥，无法执行自动补给');
     }
     const { wallets } = await this.refreshChainState();
     const lowGasWallets = wallets.filter((w) => w.lowGas);
@@ -219,7 +320,7 @@ export class TradingEngine extends EventEmitter {
       throw new Error('环境尚未完成配置');
     }
     if (!this.pancake.getFunderAddress()) {
-      throw new Error('未配置 FUNDER_PRIVATE_KEY，无法执行自动补给');
+      throw new Error('未配置补给主钱包私钥，无法执行自动补给');
     }
     const { pool, wallets } = await this.refreshChainState();
     if (!pool) {
@@ -272,10 +373,64 @@ export class TradingEngine extends EventEmitter {
     return { fundedCount: fundedWallets.size, txHashes };
   }
 
+  async transferFromFunder(params: {
+    walletIndices: number[];
+    asset: TransferAsset;
+    amount: string;
+    mode: 'FIXED' | 'TOP_UP_TO';
+  }): Promise<BatchTxItemResult[]> {
+    const results = await this.pancake.transferFromFunder({
+      walletIndices: params.walletIndices,
+      asset: params.asset,
+      amountStr: params.amount,
+      mode: params.mode,
+    });
+    const okCount = results.filter((r) => r.status === 'SUCCESS').length;
+    this.emitLog(
+      'INFO',
+      `主钱包主动转账完成（资产: ${params.asset}，目标数: ${params.walletIndices.length}，成功: ${okCount}）`
+    );
+    await this.refreshChainState().catch(() => undefined);
+    return results;
+  }
+
+  async collectToFunder(params: {
+    walletIndices: number[];
+    asset: TransferAsset;
+    leaveAmount: string;
+  }): Promise<BatchTxItemResult[]> {
+    const results = await this.pancake.collectToFunder({
+      walletIndices: params.walletIndices,
+      asset: params.asset,
+      leaveAmountStr: params.leaveAmount,
+    });
+    const okCount = results.filter((r) => r.status === 'SUCCESS').length;
+    this.emitLog(
+      'INFO',
+      `钱包归集至主钱包完成（资产: ${params.asset}，选中: ${params.walletIndices.length}，成功: ${okCount}）`
+    );
+    await this.refreshChainState().catch(() => undefined);
+    return results;
+  }
+
+  async detectPoolTaxes(): Promise<DetectedTaxResult> {
+    if (!this.pancake.areContractsConfigured()) {
+      throw new Error('合约地址尚未完成配置');
+    }
+    const { pool, wallets } = await this.refreshChainState();
+    if (!pool) {
+      throw new Error('无法读取池子快照');
+    }
+    const res = await this.pancake.detectPoolTaxes(wallets, pool);
+    this.emitLog('INFO', `税率探测完成：${res.notes.join('；')}`);
+    return res;
+  }
+
   async start(): Promise<void> {
     if (this.running) return;
-    if (!this.pancake.isConfigured()) {
-      throw new Error(`无法启动：${this.env.validation.missingItems.join('；')}`);
+    const validation = this.pancake.getEnvValidation();
+    if (!validation.configured) {
+      throw new Error(`无法启动：${validation.missingItems.join('；')}`);
     }
 
     this.running = true;
@@ -386,10 +541,12 @@ export class TradingEngine extends EventEmitter {
         throw new Error('无法获取池子实时状态');
       }
 
+      const windowStats = this.getWindowStats();
       const decision = decideTradePlan({
         config: this.config,
         pool,
         wallets,
+        windowStats,
       });
 
       if (decision.skipped) {
@@ -405,7 +562,12 @@ export class TradingEngine extends EventEmitter {
       let record: TradeRecord;
 
       if (this.config.dryRun) {
-        const quote = await this.pancake.quoteSwap(decision.side, decision.amountIn, pool);
+        const quote = await this.pancake.quoteSwap(
+          decision.side,
+          decision.amountIn,
+          pool,
+          this.config
+        );
         record = {
           id: crypto.randomUUID(),
           timestamp: new Date().toISOString(),
@@ -471,19 +633,28 @@ export class TradingEngine extends EventEmitter {
       await this.refreshChainState().catch(() => undefined);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      this.consecutiveFailures += 1;
       this.lastError = message;
-      this.dailyStats.failedTrades += 1;
-      this.store.saveState({
-        dailyStats: this.dailyStats,
-        walletStats: this.walletStats,
-      });
-      this.emitLog('ERROR', `交易执行异常 (连续失败 ${this.consecutiveFailures} 次): ${message}`);
 
-      if (this.consecutiveFailures >= 5) {
-        this.busy = false;
-        this.stop('连续失败达到 5 次，触发熔断保护自动暂停');
-        return;
+      if (isDeterministicRevertError(err)) {
+        this.consecutiveFailures += 1;
+        this.dailyStats.failedTrades += 1;
+        this.store.saveState({
+          dailyStats: this.dailyStats,
+          walletStats: this.walletStats,
+        });
+        this.emitLog(
+          'ERROR',
+          `链上交易回滚 (连续失败 ${this.consecutiveFailures} 次): ${message}`
+        );
+
+        if (this.consecutiveFailures >= 5) {
+          this.busy = false;
+          this.stop('连续合约失败达到 5 次，触发熔断保护自动暂停');
+          return;
+        }
+      } else {
+        // RPC 临时抖动或网络超时，不计入合约熔断次数，等待下轮自动恢复
+        this.emitLog('WARN', `网络/RPC 波动（引擎保持运行，稍后自动重试）: ${message}`);
       }
     } finally {
       this.busy = false;
@@ -505,6 +676,16 @@ export class TradingEngine extends EventEmitter {
     this.dailyStats.totalGasBnb = (
       Number(this.dailyStats.totalGasBnb) + Number(record.gasCostBnb)
     ).toFixed(6);
+
+    const tokenAAmount =
+      record.side === 'SELL_A' ? Number(record.amountIn) : Number(record.amountOut);
+    if (Number.isFinite(tokenAAmount) && tokenAAmount > 0) {
+      this.recentWindowTrades.push({
+        ts: Date.parse(record.timestamp) || Date.now(),
+        side: record.side,
+        tokenAAmount,
+      });
+    }
 
     const addrKey = record.walletAddress.toLowerCase();
     const prevWallet = this.walletStats[addrKey] ?? { tradeCount: 0, lastTradeAt: null };
