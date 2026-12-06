@@ -219,8 +219,8 @@ export const WalletsTable: React.FC<WalletsTableProps> = ({
                 >
                   <Coins className="h-3.5 w-3.5" />
                   {busyAction === 'fundTokens'
-                    ? 'AB 补给中...'
-                    : `自动补给 AB 代币 (${lowTokenCount})`}
+                    ? '代币补给中...'
+                    : `自动补给 ${symA}/${symB} (${lowTokenCount})`}
                 </button>
               </>
             )}
@@ -232,7 +232,7 @@ export const WalletsTable: React.FC<WalletsTableProps> = ({
           <div className="mt-4 space-y-3 rounded-lg border border-indigo-500/30 bg-slate-950/70 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-indigo-200">
-                粘贴 1 - 200 个交易钱包私钥（支持换行、英文逗号或空格分隔，仅保存在本地 data/wallets.json）
+                粘贴 1–200 个交易钱包私钥，支持换行、英文逗号或空格分隔。导入后保存在服务端的当前实例数据目录。
               </div>
               <div className="flex items-center gap-3 text-xs text-slate-300">
                 <label className="flex cursor-pointer items-center gap-1.5">

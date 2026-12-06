@@ -12,16 +12,25 @@ import type { WalletStore } from '../store/walletStore.js';
 import type {
   DailyStats,
   EngineLog,
+  EnvEditableConfig,
   FunderSnapshot,
   OverviewResponse,
   PoolSnapshot,
+  StrategyMode,
   TradeRecord,
   TradingConfig,
   WalletSnapshot,
   WindowBalanceStats,
 } from '../types.js';
-import type { LoadedEnv } from '../config/env.js';
+import { buildLoadedEnv, type LoadedEnv } from '../config/env.js';
+import type { EnvOverrideStore } from '../store/envOverrideStore.js';
 import { decideTradePlan, needsTokenTopUp } from './strategy.js';
+
+const STRATEGY_LABEL: Record<StrategyMode, string> = {
+  DYNAMIC_BALANCE: '动态平衡交易策略',
+  AUTO_BUY: '自动买入策略',
+  AUTO_SELL: '自动卖出策略',
+};
 
 interface WindowTradePoint {
   ts: number;
@@ -30,9 +39,10 @@ interface WindowTradePoint {
 }
 
 export class TradingEngine extends EventEmitter {
-  private readonly env: LoadedEnv;
+  private env: LoadedEnv;
   private readonly store: LocalStore;
   private readonly walletStore: WalletStore;
+  private readonly envOverrideStore: EnvOverrideStore;
   private readonly pancake: PancakeService;
 
   private config: TradingConfig;
@@ -43,8 +53,10 @@ export class TradingEngine extends EventEmitter {
   private running = false;
   private busy = false;
   private startedAt: string | null = null;
+  private strategyEndsAt: string | null = null;
   private nextRunAt: string | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private strategyDeadlineTimer: NodeJS.Timeout | null = null;
   private consecutiveFailures = 0;
   private lastError: string | null = null;
 
@@ -62,12 +74,14 @@ export class TradingEngine extends EventEmitter {
     env: LoadedEnv,
     store: LocalStore,
     walletStore: WalletStore,
+    envOverrideStore: EnvOverrideStore,
     pancake: PancakeService
   ) {
     super();
     this.env = env;
     this.store = store;
     this.walletStore = walletStore;
+    this.envOverrideStore = envOverrideStore;
     this.pancake = pancake;
     this.config = store.loadConfig();
     const state = store.loadState();
@@ -147,14 +161,96 @@ export class TradingEngine extends EventEmitter {
     return this.config;
   }
 
+  private clearStrategyDeadline(): void {
+    if (this.strategyDeadlineTimer) {
+      clearTimeout(this.strategyDeadlineTimer);
+      this.strategyDeadlineTimer = null;
+    }
+    this.strategyEndsAt = null;
+  }
+
+  private armStrategyDeadlineIfNeeded(): void {
+    this.clearStrategyDeadline();
+    if (!this.running) return;
+    if (this.config.strategyMode === 'DYNAMIC_BALANCE') return;
+
+    const durationMs = Math.max(1, this.config.strategyDurationMinutes) * 60_000;
+    this.strategyEndsAt = new Date(Date.now() + durationMs).toISOString();
+    const modeName = STRATEGY_LABEL[this.config.strategyMode];
+    this.strategyDeadlineTimer = setTimeout(() => {
+      if (this.running) {
+        this.stop(`${modeName}已达到指定执行时间（${this.config.strategyDurationMinutes} 分钟），自动停止`);
+      }
+    }, durationMs);
+  }
+
+  private checkTargetPriceReached(pool: PoolSnapshot): string | null {
+    const targetPrice = Number(this.config.targetPriceAInB);
+    if (!Number.isFinite(targetPrice) || targetPrice <= 0) return null;
+    const currentPrice = Number(pool.priceAInB);
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null;
+
+    if (this.config.strategyMode === 'AUTO_BUY' && currentPrice >= targetPrice) {
+      return `自动买入策略已达成目标价格（当前 ${currentPrice.toFixed(6)} >= 目标 ${targetPrice}）`;
+    }
+    if (this.config.strategyMode === 'AUTO_SELL' && currentPrice <= targetPrice) {
+      return `自动卖出策略已达成目标价格（当前 ${currentPrice.toFixed(6)} <= 目标 ${targetPrice}）`;
+    }
+    return null;
+  }
+
   updateConfig(next: TradingConfig): TradingConfig {
+    const prevMode = this.config.strategyMode;
+    const prevDuration = this.config.strategyDurationMinutes;
     this.config = this.store.saveConfig(next);
+    if (
+      this.running &&
+      (prevMode !== this.config.strategyMode ||
+        prevDuration !== this.config.strategyDurationMinutes)
+    ) {
+      this.armStrategyDeadlineIfNeeded();
+    }
     this.emitLog(
       'INFO',
-      `策略参数已更新（模式: ${this.config.dryRun ? 'Dry-Run模拟' : '实盘上链'}，平衡周期: ${this.config.balanceWindowMinutes} 分钟）`
+      `策略参数已更新（策略: ${STRATEGY_LABEL[this.config.strategyMode]}，模式: ${this.config.dryRun ? 'Dry-Run模拟' : '实盘上链'}）`
     );
     this.emit('overview', this.getOverview());
     return this.config;
+  }
+
+  async updateEnvOverrides(next: EnvEditableConfig): Promise<OverviewResponse> {
+    if (this.running) {
+      throw new Error('请先停止交易引擎后再修改节点或合约环境参数');
+    }
+    const saved = this.envOverrideStore.save(next);
+    const nextEnv = buildLoadedEnv(saved, this.env.profile);
+    this.env = nextEnv;
+    this.pancake.reloadEnv(nextEnv);
+    this.poolSnapshot = null;
+    this.lastError = null;
+    this.emitLog('INFO', `已更新当前实例的链上环境参数（Chain ID: ${nextEnv.chainId}）`);
+    await this.refreshChainState().catch((err) => {
+      this.emitLog(
+        'WARN',
+        `环境覆盖已保存，但链上刷新提示: ${err instanceof Error ? err.message : String(err)}`
+      );
+    });
+    return this.getOverview();
+  }
+
+  async resetEnvOverrides(): Promise<OverviewResponse> {
+    if (this.running) {
+      throw new Error('请先停止交易引擎后再恢复默认环境参数');
+    }
+    this.envOverrideStore.clear();
+    const nextEnv = buildLoadedEnv(null, this.env.profile);
+    this.env = nextEnv;
+    this.pancake.reloadEnv(nextEnv);
+    this.poolSnapshot = null;
+    this.lastError = null;
+    this.emitLog('INFO', '已恢复当前实例的默认环境参数');
+    await this.refreshChainState().catch(() => undefined);
+    return this.getOverview();
   }
 
   getOverview(): OverviewResponse {
@@ -165,6 +261,7 @@ export class TradingEngine extends EventEmitter {
         running: this.running,
         busy: this.busy,
         startedAt: this.startedAt,
+        strategyEndsAt: this.strategyEndsAt,
         nextRunAt: this.nextRunAt,
         consecutiveFailures: this.consecutiveFailures,
         lastError: this.lastError,
@@ -187,6 +284,14 @@ export class TradingEngine extends EventEmitter {
     funder: FunderSnapshot;
   }> {
     if (!this.pancake.areContractsConfigured()) {
+      const funderAddress = this.pancake.getFunderAddress();
+      this.funderSnapshot = {
+        configured: funderAddress !== null,
+        address: funderAddress,
+        bnbBalance: '0',
+        tokenABalance: '0',
+        tokenBBalance: '0',
+      };
       this.walletsSnapshot = this.pancake.getWalletsMeta().map((w) => ({
         index: w.index,
         address: w.address,
@@ -437,13 +542,21 @@ export class TradingEngine extends EventEmitter {
     this.startedAt = new Date().toISOString();
     this.consecutiveFailures = 0;
     this.lastError = null;
+    this.armStrategyDeadlineIfNeeded();
     this.emitLog(
       'INFO',
-      `交易引擎已启动（${this.config.dryRun ? 'Dry-Run 模拟模式' : 'BSC 主网实盘模式'}）`
+      `交易引擎已启动（${STRATEGY_LABEL[this.config.strategyMode]} · ${this.config.dryRun ? 'Dry-Run 模拟模式' : 'BSC 主网实盘模式'}）`
     );
 
     try {
-      await this.refreshChainState();
+      const { pool } = await this.refreshChainState();
+      if (pool) {
+        const goalReason = this.checkTargetPriceReached(pool);
+        if (goalReason) {
+          this.stop(goalReason);
+          return;
+        }
+      }
       if (this.config.autoApproveOnStart && !this.config.dryRun) {
         await this.approveAllWallets();
       }
@@ -458,9 +571,10 @@ export class TradingEngine extends EventEmitter {
   }
 
   stop(reason = '用户手动停止'): void {
-    if (!this.running && !this.timer) return;
+    if (!this.running && !this.timer && !this.strategyDeadlineTimer) return;
     this.running = false;
     this.nextRunAt = null;
+    this.clearStrategyDeadline();
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -497,16 +611,34 @@ export class TradingEngine extends EventEmitter {
     try {
       this.rollDailyStatsIfNeeded();
 
-      const targetVol = Number(this.config.dailyTargetVolume);
-      const currentVol = Number(this.dailyStats.completedVolume);
-
-      if (currentVol >= targetVol || this.dailyStats.completedTrades >= this.config.dailyMaxTrades) {
-        this.emitLog(
-          'INFO',
-          `今日目标已达成（成交量 ${currentVol.toFixed(2)}/${targetVol}，笔数 ${this.dailyStats.completedTrades}/${this.config.dailyMaxTrades}），进入跨天待机轮询`
-        );
+      if (
+        this.strategyEndsAt &&
+        this.config.strategyMode !== 'DYNAMIC_BALANCE' &&
+        Date.now() >= Date.parse(this.strategyEndsAt)
+      ) {
         this.busy = false;
-        this.scheduleNextTick(60_000);
+        this.stop(
+          `${STRATEGY_LABEL[this.config.strategyMode]}已达到指定执行时间（${this.config.strategyDurationMinutes} 分钟）`
+        );
+        return;
+      }
+
+      if (this.config.strategyMode === 'DYNAMIC_BALANCE') {
+        const targetVol = Number(this.config.dailyTargetVolume);
+        const currentVol = Number(this.dailyStats.completedVolume);
+
+        if (currentVol >= targetVol || this.dailyStats.completedTrades >= this.config.dailyMaxTrades) {
+          this.emitLog(
+            'INFO',
+            `今日目标已达成（成交量 ${currentVol.toFixed(2)}/${targetVol}，笔数 ${this.dailyStats.completedTrades}/${this.config.dailyMaxTrades}），进入跨天待机轮询`
+          );
+          this.busy = false;
+          this.scheduleNextTick(60_000);
+          return;
+        }
+      } else if (this.dailyStats.completedTrades >= this.config.dailyMaxTrades) {
+        this.busy = false;
+        this.stop(`已达到今日最大交易笔数上限 (${this.config.dailyMaxTrades})，定向策略自动停止`);
         return;
       }
 
@@ -550,6 +682,11 @@ export class TradingEngine extends EventEmitter {
       });
 
       if (decision.skipped) {
+        if (decision.stopStrategy) {
+          this.busy = false;
+          this.stop(decision.reason);
+          return;
+        }
         this.emitLog('WARN', `本轮跳过: ${decision.reason}`);
         this.busy = false;
         this.scheduleNextTick();
@@ -630,7 +767,15 @@ export class TradingEngine extends EventEmitter {
       this.recordTradeSuccess(record);
       this.consecutiveFailures = 0;
       this.lastError = null;
-      await this.refreshChainState().catch(() => undefined);
+      const refreshed = await this.refreshChainState().catch(() => null);
+      if (refreshed?.pool) {
+        const goalReason = this.checkTargetPriceReached(refreshed.pool);
+        if (goalReason) {
+          this.busy = false;
+          this.stop(goalReason);
+          return;
+        }
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.lastError = message;

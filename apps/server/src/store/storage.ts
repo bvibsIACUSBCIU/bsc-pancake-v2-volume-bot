@@ -3,8 +3,12 @@ import path from 'node:path';
 import { z } from 'zod';
 import { DATA_DIR } from '../config/env.js';
 import type { DailyStats, EngineLog, TradeRecord, TradingConfig } from '../types.js';
+import { ensurePrivateDirectory, writePrivateText } from './privateData.js';
 
 export const DEFAULT_TRADING_CONFIG: TradingConfig = {
+  strategyMode: 'DYNAMIC_BALANCE',
+  targetPriceAInB: '',
+  strategyDurationMinutes: 60,
   dryRun: true,
   volumeQuote: 'TOKEN_B',
   dailyTargetVolume: '5000',
@@ -66,6 +70,9 @@ const nonNegativeDecimalOrEmpty = z.string().refine(
 
 export const tradingConfigSchema = z
   .object({
+    strategyMode: z.enum(['DYNAMIC_BALANCE', 'AUTO_BUY', 'AUTO_SELL']),
+    targetPriceAInB: nonNegativeDecimalOrEmpty,
+    strategyDurationMinutes: z.number().int().min(1).max(10080),
     dryRun: z.boolean(),
     volumeQuote: z.enum(['TOKEN_A', 'TOKEN_B']),
     dailyTargetVolume: positiveDecimalString,
@@ -153,13 +160,11 @@ export class LocalStore {
     this.statePath = path.join(dataDir, 'state.json');
     this.tradesPath = path.join(dataDir, 'trades.jsonl');
     this.logsPath = path.join(dataDir, 'logs.jsonl');
-    fs.mkdirSync(this.dataDir, { recursive: true });
+    ensurePrivateDirectory(this.dataDir);
   }
 
   private writeAtomicJson(targetPath: string, data: unknown): void {
-    const tmpPath = `${targetPath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tmpPath, targetPath);
+    writePrivateText(targetPath, JSON.stringify(data, null, 2));
   }
 
   loadConfig(): TradingConfig {
@@ -225,7 +230,7 @@ export class LocalStore {
   }
 
   appendTrade(record: TradeRecord): void {
-    fs.appendFileSync(this.tradesPath, `${JSON.stringify(record)}\n`, 'utf8');
+    fs.appendFileSync(this.tradesPath, `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 });
   }
 
   readRecentTrades(limit = 100): TradeRecord[] {
@@ -247,7 +252,7 @@ export class LocalStore {
   }
 
   appendLog(entry: EngineLog): void {
-    fs.appendFileSync(this.logsPath, `${JSON.stringify(entry)}\n`, 'utf8');
+    fs.appendFileSync(this.logsPath, `${JSON.stringify(entry)}\n`, { encoding: 'utf8', mode: 0o600 });
   }
 
   readRecentLogs(limit = 120): EngineLog[] {

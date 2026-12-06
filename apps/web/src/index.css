@@ -1,8 +1,8 @@
 @import 'tailwindcss' source(none);
-@source './components/ConfigPanel.tsx';
 @source './components/WalletsTable.tsx';
+@source './components/EnvPanel.tsx';
 
-/* Keep Tailwind utilities in the strategy and wallet panels on the workbench palette. */
+/* Keep Tailwind utilities on the workbench palette. */
 @theme {
   --color-slate-100: #233129;
   --color-slate-200: #334137;
@@ -289,6 +289,7 @@ input,
   background: #fbfcf9;
 }
 .breadcrumb,
+.topbar-context,
 .topbar-status,
 .network,
 .connection {
@@ -311,6 +312,206 @@ input,
   gap: 17px;
   font-size: 12px;
   color: #505c52;
+}
+.topbar-context {
+  min-width: 0;
+  gap: 18px;
+}
+.topbar-context .breadcrumb {
+  flex: none;
+}
+.instances-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+}
+.instance-card {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: clamp(15px, 2vw, 22px);
+}
+.instance-card-heading,
+.instance-card-mode,
+.instance-target,
+.instance-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.instance-card-heading {
+  align-items: flex-start;
+}
+.instance-card-heading h2 {
+  font-size: 17px;
+}
+.instance-card-heading h2,
+.instance-card-heading p,
+.instance-volume,
+.instance-card-error {
+  overflow-wrap: anywhere;
+}
+.instance-card-heading p,
+.instance-card-mode,
+.instance-volume,
+.instance-metrics,
+.instance-card-footer small,
+.instance-card-loading {
+  color: var(--muted);
+  font-size: 12px;
+}
+.instance-card-heading p {
+  margin-top: 4px;
+}
+.instance-card-mode {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.instance-volume {
+  display: grid;
+  gap: 6px;
+  padding: 13px 14px;
+  border-radius: 8px;
+  background: #eff3ec;
+}
+.instance-volume strong {
+  color: var(--ink);
+  font-size: clamp(23px, 2.3vw, 29px);
+  line-height: 1.2;
+}
+.instance-volume strong,
+.instance-target,
+.instance-metrics dd {
+  font-variant-numeric: tabular-nums;
+}
+.instance-volume progress {
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 5px;
+  background: #dce4d9;
+  color: #608066;
+}
+.instance-volume progress::-webkit-progress-bar {
+  background: #dce4d9;
+}
+.instance-volume progress::-webkit-progress-value {
+  background: #608066;
+}
+.instance-volume progress::-moz-progress-bar {
+  background: #608066;
+}
+.instance-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 13px;
+}
+.instance-metrics dt {
+  overflow-wrap: anywhere;
+}
+.instance-metrics dt span {
+  font-size: 10px;
+}
+.instance-metrics dd {
+  margin-top: 4px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.instance-card-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f5ebe5;
+  color: #874936;
+  font-size: 12px;
+}
+.instance-card-error svg {
+  margin-top: 2px;
+}
+.instance-card-footer {
+  padding-top: 11px;
+  border-top: 1px solid var(--rule);
+  margin-top: auto;
+}
+.instance-card-footer .text-link {
+  white-space: nowrap;
+}
+.instance-switcher {
+  display: flex;
+  min-width: 0;
+  gap: 5px;
+}
+.instance-switcher select,
+.instance-switcher > button {
+  height: 32px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--forest);
+}
+.instance-switcher select {
+  min-width: 0;
+  max-width: 215px;
+  padding-inline: 8px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.instance-switcher > button {
+  display: grid;
+  flex: 0 0 32px;
+  place-items: center;
+}
+.instance-switcher > button:hover,
+.instance-switcher select:hover {
+  background: var(--tint);
+}
+.instance-dialog {
+  width: min(390px, calc(100% - 28px));
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.instance-dialog::backdrop {
+  background: rgba(23, 35, 27, 0.38);
+}
+.instance-dialog h2 {
+  margin-bottom: 16px;
+  font-size: 17px;
+  font-weight: 650;
+}
+.instance-dialog label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.instance-dialog input {
+  width: 100%;
+  min-height: 38px;
+  margin: 5px 0 12px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+.instance-dialog [role='alert'] {
+  margin-bottom: 12px;
+  color: var(--red);
+  font-size: 13px;
+}
+.instance-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .network,
 .connection {
@@ -1083,6 +1284,119 @@ h1 {
   border-bottom: 1px solid var(--rule);
   padding-bottom: 19px;
 }
+.config-fields {
+  display: grid;
+  gap: 21px;
+  min-width: 0;
+  margin: 0;
+  padding: clamp(14px, 3vw, 23px);
+  border: 0;
+}
+.config-strategy-options {
+  display: grid;
+  gap: 12px;
+}
+.config-strategy-options h3,
+.config-card h3 {
+  font-size: 14px;
+}
+.config-strategy-grid,
+.config-sections,
+.config-input-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.config-strategy-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+}
+.strategy-option {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  padding: 14px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: #f8faf6;
+  cursor: pointer;
+}
+.strategy-option:has(:checked) {
+  border-color: #67806b;
+  background: var(--tint);
+  color: var(--forest);
+}
+.strategy-option-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.strategy-radio {
+  appearance: auto;
+  flex: none;
+  margin-inline-start: auto;
+  accent-color: var(--forest);
+}
+.strategy-option small,
+.config-card-actions p,
+.config-funder-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.config-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 17px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: #fbfcfa;
+}
+.config-card h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.config-card .toggle-row {
+  margin: 0;
+}
+.config-card-actions,
+.config-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.config-card-actions {
+  justify-content: space-between;
+}
+.config-presets .button {
+  min-height: 32px;
+}
+.config-error {
+  margin: 14px clamp(14px, 3vw, 23px) 0;
+}
+.config-fields:disabled .strategy-option,
+.config-fields:disabled .toggle-row {
+  cursor: not-allowed;
+}
+@media (max-width: 850px) {
+  .config-strategy-grid,
+  .config-sections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 360px) {
+  .config-card {
+    padding: 13px;
+  }
+  .config-input-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .draft-label {
   display: flex;
   align-items: center;
@@ -1692,7 +2006,7 @@ h2 .count {
   .navigation {
     display: grid;
     grid-column: 1 / -1;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 3px;
     margin: 0;
   }
@@ -1708,7 +2022,8 @@ h2 .count {
     width: 15px;
   }
   .topbar {
-    height: 36px;
+    min-height: 42px;
+    height: auto;
     padding-inline: 20px;
   }
   .breadcrumb {
@@ -1754,6 +2069,9 @@ h2 .count {
   }
 }
 @media (max-width: 600px) {
+  .instances-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .main-content {
     padding-inline: 14px;
   }
@@ -1762,6 +2080,13 @@ h2 .count {
   }
   .topbar {
     padding-inline: 15px;
+    gap: 8px;
+  }
+  .topbar-context .breadcrumb:has(+ .instance-switcher) {
+    display: none;
+  }
+  .topbar-status {
+    flex: none;
   }
   .page-heading {
     flex-wrap: wrap;

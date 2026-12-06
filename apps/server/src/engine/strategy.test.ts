@@ -150,4 +150,66 @@ describe('decideTradePlan 动态双向平衡与防卡死策略', () => {
     expect(needsTokenTopUp(1, 0, 50)).toBe(false);
     expect(needsTokenTopUp(0, 10, 0)).toBe(false);
   });
+
+  it('AUTO_BUY 自动买入策略只执行 BUY_A 并在达成目标价格时要求停止', () => {
+    const buyPlan = decideTradePlan({
+      config: {
+        ...DEFAULT_TRADING_CONFIG,
+        strategyMode: 'AUTO_BUY',
+        targetPriceAInB: '0.03', // 当前池价 0.02 < 0.03
+      },
+      pool: mockPool,
+      wallets: [makeWallet()],
+      rng: () => 0.4,
+    });
+    expect(buyPlan.skipped).toBe(false);
+    if (!buyPlan.skipped) {
+      expect(buyPlan.side).toBe('BUY_A');
+    }
+
+    const reached = decideTradePlan({
+      config: {
+        ...DEFAULT_TRADING_CONFIG,
+        strategyMode: 'AUTO_BUY',
+        targetPriceAInB: '0.02', // 当前池价 0.02 >= 0.02
+      },
+      pool: mockPool,
+      wallets: [makeWallet()],
+    });
+    expect(reached.skipped).toBe(true);
+    if (reached.skipped) {
+      expect(reached.stopStrategy).toBe(true);
+    }
+  });
+
+  it('AUTO_SELL 自动卖出策略只执行 SELL_A 并在跌至目标价格时要求停止', () => {
+    const sellPlan = decideTradePlan({
+      config: {
+        ...DEFAULT_TRADING_CONFIG,
+        strategyMode: 'AUTO_SELL',
+        targetPriceAInB: '0.015', // 当前池价 0.02 > 0.015
+      },
+      pool: mockPool,
+      wallets: [makeWallet()],
+      rng: () => 0.4,
+    });
+    expect(sellPlan.skipped).toBe(false);
+    if (!sellPlan.skipped) {
+      expect(sellPlan.side).toBe('SELL_A');
+    }
+
+    const reached = decideTradePlan({
+      config: {
+        ...DEFAULT_TRADING_CONFIG,
+        strategyMode: 'AUTO_SELL',
+        targetPriceAInB: '0.025', // 当前池价 0.02 <= 0.025
+      },
+      pool: mockPool,
+      wallets: [makeWallet()],
+    });
+    expect(reached.skipped).toBe(true);
+    if (reached.skipped) {
+      expect(reached.stopStrategy).toBe(true);
+    }
+  });
 });

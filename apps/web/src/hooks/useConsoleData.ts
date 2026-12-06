@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../api/client';
+import type { createInstanceApi } from '../api/client';
 import type {
   EngineLog,
   OverviewResponse,
@@ -23,7 +23,7 @@ function mergeHistory<T extends { id: string; timestamp: string }>(
     .slice(0, HISTORY_LIMIT);
 }
 
-export function useConsoleData() {
+export function useConsoleData(api: ReturnType<typeof createInstanceApi>) {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [wallets, setWallets] = useState<WalletSnapshot[] | null>(null);
   const [trades, setTrades] = useState<TradeRecord[] | null>(null);
@@ -115,7 +115,7 @@ export function useConsoleData() {
     const timer = window.setTimeout(() => {
       load(true);
       refreshCached.current = () => load(false);
-      source = new EventSource('/api/events');
+      source = new EventSource(api.eventsUrl);
       source.onopen = () => {
         if (!active) return;
         setConnection('live');
@@ -154,7 +154,7 @@ export function useConsoleData() {
       source?.close();
       refreshCached.current = () => {};
     };
-  }, [attempt, acceptOverview, acceptWallets]);
+  }, [api, attempt, acceptOverview, acceptWallets]);
 
   return {
     overview,

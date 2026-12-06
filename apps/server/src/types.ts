@@ -1,7 +1,11 @@
 export type VolumeQuote = 'TOKEN_A' | 'TOKEN_B';
 export type TradeSide = 'BUY_A' | 'SELL_A';
+export type StrategyMode = 'DYNAMIC_BALANCE' | 'AUTO_BUY' | 'AUTO_SELL';
 
 export interface TradingConfig {
+  strategyMode: StrategyMode;
+  targetPriceAInB: string;
+  strategyDurationMinutes: number;
   dryRun: boolean;
   volumeQuote: VolumeQuote;
   dailyTargetVolume: string;
@@ -117,6 +121,16 @@ export interface EngineLog {
   message: string;
 }
 
+export interface EnvEditableConfig {
+  rpcUrl: string;
+  fallbackRpcUrl: string;
+  chainId: number;
+  routerAddress: string;
+  tokenAAddress: string;
+  tokenBAddress: string;
+  pairAddress: string;
+}
+
 export interface EnvValidationResult {
   configured: boolean;
   missingItems: string[];
@@ -129,6 +143,8 @@ export interface EnvValidationResult {
   pairAddress: string | null;
   walletCount: number;
   funderConfigured: boolean;
+  overridesActive: boolean;
+  envDefaults: EnvEditableConfig;
 }
 
 export interface WindowBalanceStats {
@@ -145,6 +161,7 @@ export interface OverviewResponse {
     running: boolean;
     busy: boolean;
     startedAt: string | null;
+    strategyEndsAt: string | null;
     nextRunAt: string | null;
     consecutiveFailures: number;
     lastError: string | null;

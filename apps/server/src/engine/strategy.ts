@@ -18,6 +18,7 @@ export interface TradePlan {
 export interface PlanSkipReason {
   skipped: true;
   reason: string;
+  stopStrategy?: boolean;
 }
 
 export function needsTokenTopUp(
@@ -101,7 +102,27 @@ export function decideTradePlan(params: {
   const avgTokenA =
     config.volumeQuote === 'TOKEN_A' ? avgQuote : avgQuote / priceAInB;
 
-  // 1. 计算宏观买卖概率（基于时间周期净流向 + 池价锚定）
+  const targetPrice = Number(config.targetPriceAInB);
+  const isAutoBuy = config.strategyMode === 'AUTO_BUY';
+  const isAutoSell = config.strategyMode === 'AUTO_SELL';
+
+  if (isAutoBuy && Number.isFinite(targetPrice) && targetPrice > 0 && priceAInB >= targetPrice) {
+    return {
+      skipped: true,
+      stopStrategy: true,
+      reason: `自动买入策略已达成目标价格（当前 ${priceAInB.toFixed(6)} >= 目标 ${targetPrice}）`,
+    };
+  }
+
+  if (isAutoSell && Number.isFinite(targetPrice) && targetPrice > 0 && priceAInB <= targetPrice) {
+    return {
+      skipped: true,
+      stopStrategy: true,
+      reason: `自动卖出策略已达成目标价格（当前 ${priceAInB.toFixed(6)} <= 目标 ${targetPrice}）`,
+    };
+  }
+
+  // 1. 计算宏观买卖概率（自动买/卖模式单向执行；动态平衡模式结合时间周期净流向 + 池价锚定）
   let buyProbability = 0.5;
   let macroTag: string | undefined;
 
@@ -109,39 +130,54 @@ export function decideTradePlan(params: {
   const windowSellA = windowStats ? Number(windowStats.sellTokenA) : 0;
   const netA = windowBuyA - windowSellA; // >0 代表周期内净买入 A 过多，需要多卖 A
 
-  if (Math.abs(netA) > avgTokenA * 0.15 && config.windowBalanceStrengthPct > 0) {
-    const strength = config.windowBalanceStrengthPct / 100;
-    const scaleRef = Math.max(avgTokenA * 2.5, (windowBuyA + windowSellA) * 0.25);
-    const normImbalance = Math.max(-1, Math.min(1, netA / scaleRef));
-    // buyProbability 平滑落在 [0.08, 0.92] 之间，保证“有买有卖”且周期内净差收敛
-    buyProbability = Math.max(0.08, Math.min(0.92, 0.5 - normImbalance * strength * 0.42));
-    if (normImbalance > 0.25) {
-      macroTag = `${config.balanceWindowMinutes}m窗口净买A +${netA.toFixed(2)}，倾向卖出平衡`;
-    } else if (normImbalance < -0.25) {
-      macroTag = `${config.balanceWindowMinutes}m窗口净卖A ${netA.toFixed(2)}，倾向买入平衡`;
+  if (isAutoBuy) {
+    buyProbability = 1;
+    macroTag =
+      targetPrice > 0
+        ? `自动买入策略 (目标价 ${targetPrice})`
+        : '自动买入策略 (限时随机买入)';
+  } else if (isAutoSell) {
+    buyProbability = 0;
+    macroTag =
+      targetPrice > 0
+        ? `自动卖出策略 (目标价 ${targetPrice})`
+        : '自动卖出策略 (限时随机卖出)';
+  } else {
+    if (Math.abs(netA) > avgTokenA * 0.15 && config.windowBalanceStrengthPct > 0) {
+      const strength = config.windowBalanceStrengthPct / 100;
+      const scaleRef = Math.max(avgTokenA * 2.5, (windowBuyA + windowSellA) * 0.25);
+      const normImbalance = Math.max(-1, Math.min(1, netA / scaleRef));
+      // buyProbability 平滑落在 [0.08, 0.92] 之间，保证“有买有卖”且周期内净差收敛
+      buyProbability = Math.max(0.08, Math.min(0.92, 0.5 - normImbalance * strength * 0.42));
+      if (normImbalance > 0.25) {
+        macroTag = `${config.balanceWindowMinutes}m窗口净买A +${netA.toFixed(2)}，倾向卖出平衡`;
+      } else if (normImbalance < -0.25) {
+        macroTag = `${config.balanceWindowMinutes}m窗口净卖A ${netA.toFixed(2)}，倾向买入平衡`;
+      }
+    }
+
+    // 池价锚定修正（柔和/强修正结合）
+    const refPrice = Number(config.referencePriceAInB);
+    if (config.priceAnchorEnabled && refPrice > 0) {
+      const deviationPct = ((priceAInB - refPrice) / refPrice) * 100;
+      if (deviationPct >= config.maxPriceDeviationPct * 1.5) {
+        buyProbability = 0.05;
+        macroTag = `池价偏高 +${deviationPct.toFixed(2)}% 强回归卖A`;
+      } else if (deviationPct >= config.maxPriceDeviationPct) {
+        buyProbability = Math.min(buyProbability, 0.2);
+        macroTag = `池价偏高 +${deviationPct.toFixed(2)}% 偏置卖A`;
+      } else if (deviationPct <= -config.maxPriceDeviationPct * 1.5) {
+        buyProbability = 0.95;
+        macroTag = `池价偏低 ${deviationPct.toFixed(2)}% 强回归买A`;
+      } else if (deviationPct <= -config.maxPriceDeviationPct) {
+        buyProbability = Math.max(buyProbability, 0.8);
+        macroTag = `池价偏低 ${deviationPct.toFixed(2)}% 偏置买A`;
+      }
     }
   }
 
-  // 池价锚定修正（柔和/强修正结合）
-  const refPrice = Number(config.referencePriceAInB);
-  if (config.priceAnchorEnabled && refPrice > 0) {
-    const deviationPct = ((priceAInB - refPrice) / refPrice) * 100;
-    if (deviationPct >= config.maxPriceDeviationPct * 1.5) {
-      buyProbability = 0.05;
-      macroTag = `池价偏高 +${deviationPct.toFixed(2)}% 强回归卖A`;
-    } else if (deviationPct >= config.maxPriceDeviationPct) {
-      buyProbability = Math.min(buyProbability, 0.2);
-      macroTag = `池价偏高 +${deviationPct.toFixed(2)}% 偏置卖A`;
-    } else if (deviationPct <= -config.maxPriceDeviationPct * 1.5) {
-      buyProbability = 0.95;
-      macroTag = `池价偏低 ${deviationPct.toFixed(2)}% 强回归买A`;
-    } else if (deviationPct <= -config.maxPriceDeviationPct) {
-      buyProbability = Math.max(buyProbability, 0.8);
-      macroTag = `池价偏低 ${deviationPct.toFixed(2)}% 偏置买A`;
-    }
-  }
-
-  const primarySide: TradeSide = rng() < buyProbability ? 'BUY_A' : 'SELL_A';
+  const primarySide: TradeSide =
+    isAutoBuy ? 'BUY_A' : isAutoSell ? 'SELL_A' : rng() < buyProbability ? 'BUY_A' : 'SELL_A';
   const fallbackSide: TradeSide = primarySide === 'BUY_A' ? 'SELL_A' : 'BUY_A';
 
   const pickPlanForSide = (side: TradeSide, tag?: string): TradePlan | null => {
@@ -176,9 +212,11 @@ export function decideTradePlan(params: {
 
     let amountInNum = effectiveMin + rng() * Math.max(0, effectiveMax - effectiveMin);
 
-    // 若当前属于反向平衡交易且窗口净偏离较大，轻微靠拢偏离缺口（同时保持随机区间内）
+    // 若当前属于动态平衡的反向平衡交易且窗口净偏离较大，轻微靠拢偏离缺口（同时保持随机区间内）
     const isCorrective =
-      (side === 'SELL_A' && netA > 0) || (side === 'BUY_A' && netA < 0);
+      !isAutoBuy &&
+      !isAutoSell &&
+      ((side === 'SELL_A' && netA > 0) || (side === 'BUY_A' && netA < 0));
     if (isCorrective && Math.abs(netA) > 0) {
       const targetCorrectionIn =
         side === 'SELL_A' ? Math.abs(netA) : Math.abs(netA) * priceAInB;
@@ -194,6 +232,8 @@ export function decideTradePlan(params: {
     let finalTag = tag;
     if (
       !finalTag &&
+      !isAutoBuy &&
+      !isAutoSell &&
       config.walletRebalanceThresholdPct > 0 &&
       ((side === 'BUY_A' && chosen.shareAPct < config.walletRebalanceThresholdPct) ||
         (side === 'SELL_A' && chosen.shareBPct < config.walletRebalanceThresholdPct))
@@ -215,6 +255,19 @@ export function decideTradePlan(params: {
   const plan = pickPlanForSide(primarySide, macroTag);
   if (plan) {
     return { skipped: false, ...plan };
+  }
+
+  if (isAutoBuy) {
+    return {
+      skipped: true,
+      reason: `所有活跃钱包 ${pool.tokenB.symbol} 余额均不足以执行自动买入`,
+    };
+  }
+  if (isAutoSell) {
+    return {
+      skipped: true,
+      reason: `所有活跃钱包 ${pool.tokenA.symbol} 余额均不足以执行自动卖出`,
+    };
   }
 
   const fallbackPlan = pickPlanForSide(

@@ -120,4 +120,21 @@ describe('RPC connection recovery', () => {
     await new Promise<void>((done) => setImmediate(done));
     expect(executions).toBe(1);
   });
+
+  it('serializes the same wallet on the same chain across instances', async () => {
+    const urls = await localUrls((_req, res) => res.end());
+    const first = new RpcManager(urls[0], null, 56);
+    const second = new RpcManager(urls[1], null, 56);
+    const otherChain = new RpcManager(urls[2], null, 97);
+    const order: string[] = [];
+    const operation = first.runWalletExclusive('wallet', async () => {
+      await new Promise<void>((done) => setImmediate(done));
+      order.push('first');
+    });
+    const next = second.runWalletExclusive('WALLET', async () => { order.push('second'); });
+    const separate = otherChain.runWalletExclusive('wallet', async () => { order.push('other'); });
+
+    await Promise.all([operation, next, separate]);
+    expect(order).toEqual(['other', 'first', 'second']);
+  });
 });

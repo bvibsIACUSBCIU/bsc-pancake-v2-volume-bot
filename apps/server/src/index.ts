@@ -1,21 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Fastify from 'fastify';
-import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
-import { loadEnvConfig, REPO_ROOT } from './config/env.js';
-import { LocalStore } from './store/storage.js';
-import { WalletStore } from './store/walletStore.js';
-import { PancakeService } from './chain/pancakeService.js';
-import { TradingEngine } from './engine/tradingEngine.js';
+import { buildLoadedEnv, DATA_DIR, LEGACY_DATA_DIR, REPO_ROOT } from './config/env.js';
+import { TradingInstances } from './engine/tradingInstances.js';
 import { registerApiRoutes } from './api/routes.js';
+import { prepareDataDirectory } from './store/privateData.js';
 
 async function bootstrap(): Promise<void> {
-  const env = loadEnvConfig();
-  const store = new LocalStore();
-  const walletStore = new WalletStore(env);
-  const pancake = new PancakeService(env, walletStore);
-  const engine = new TradingEngine(env, store, walletStore, pancake);
+  const { host, port } = buildLoadedEnv();
+  let instances: TradingInstances | undefined;
 
   const app = Fastify({ logger: false });
 
@@ -32,8 +26,7 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  await app.register(cors, { origin: true });
-  registerApiRoutes(app, engine, store);
+  registerApiRoutes(app, () => instances);
 
   const webDistDir = path.join(REPO_ROOT, 'apps', 'web', 'dist');
   if (fs.existsSync(webDistDir)) {
@@ -50,13 +43,10 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // 启动时尝试刷新一次链上快照（若尚未配置也不阻塞服务启动）
-  engine.refreshChainState().catch((err) => {
-    console.warn('[初始化链上查询警告]', err instanceof Error ? err.message : String(err));
-  });
-
+  let closing = false;
   const shutdown = async () => {
-    engine.stop('进程退出');
+    if (closing) return;
+    closing = true;
     await app.close();
     process.exit(0);
   };
@@ -64,8 +54,16 @@ async function bootstrap(): Promise<void> {
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
 
-  await app.listen({ port: env.port, host: env.host });
-  console.log(`后端服务已启动: http://${env.host}:${env.port}`);
+  await app.listen({ port, host });
+  try {
+    prepareDataDirectory(DATA_DIR, LEGACY_DATA_DIR);
+    instances = new TradingInstances();
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
+  console.log(`后端服务已启动: http://${host}:${port}`);
+  void instances.refreshSnapshots();
 }
 
 bootstrap().catch((err) => {

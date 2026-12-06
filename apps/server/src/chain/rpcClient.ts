@@ -29,12 +29,13 @@ function isConnectionError(err: unknown): boolean {
     || /socket hang up|disconnected before secure TLS connection/i.test(err.message);
 }
 
+const walletLocks = new Map<string, Promise<unknown>>();
+
 export class RpcManager {
   private readonly urls: string[];
   private readonly chainId: number;
   private activeIndex = 0;
   private providers: ethers.JsonRpcProvider[];
-  private readonly walletLocks = new Map<string, Promise<unknown>>();
 
   constructor(rpcUrl: string, fallbackRpcUrl: string | null, chainId: number) {
     const fallbacks = (fallbackRpcUrl || '')
@@ -101,19 +102,19 @@ export class RpcManager {
   }
 
   /**
-   * 为每个钱包地址维护独立串行队列，避免并发发送交易导致 nonce 冲突。
+   * 同一条链上的同一钱包共用写队列，避免实例之间并发发送交易导致 nonce 冲突。
    */
   runWalletExclusive<T>(address: string, task: (provider: ethers.JsonRpcProvider) => Promise<T>): Promise<T> {
-    const key = address.toLowerCase();
-    const prev = this.walletLocks.get(key) ?? Promise.resolve();
+    const key = `${this.chainId}:${address.toLowerCase()}`;
+    const prev = walletLocks.get(key) ?? Promise.resolve();
     const next = prev
       .catch(() => undefined)
       // 固定本次写操作的节点，提交或等待回执时断线不可重放整个任务。
       .then(() => task(this.getActiveProvider()));
-    this.walletLocks.set(key, next);
+    walletLocks.set(key, next);
     return next.finally(() => {
-      if (this.walletLocks.get(key) === next) {
-        this.walletLocks.delete(key);
+      if (walletLocks.get(key) === next) {
+        walletLocks.delete(key);
       }
     });
   }

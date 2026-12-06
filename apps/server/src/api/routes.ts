@@ -1,7 +1,15 @@
+import type { ServerResponse } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 import { z, ZodError } from 'zod';
-import { tradingConfigSchema, LocalStore } from '../store/storage.js';
-import { TradingEngine } from '../engine/tradingEngine.js';
+import { tradingConfigSchema } from '../store/storage.js';
+import { envEditableSchema } from '../store/envOverrideStore.js';
+import { instanceNameSchema, type TradingInstance, type TradingInstances } from '../engine/tradingInstances.js';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    tradingInstance: TradingInstance;
+  }
+}
 
 const importWalletsSchema = z.object({
   keysText: z.string().min(1, '请填入至少一个私钥'),
@@ -29,16 +37,62 @@ const collectSchema = z.object({
   leaveAmount: z.string().refine((v) => Number(v) >= 0, '保留数量不能为负数'),
 });
 
-export function registerApiRoutes(
-  app: FastifyInstance,
-  engine: TradingEngine,
-  store: LocalStore
-): void {
+export function registerApiRoutes(app: FastifyInstance, getInstances: () => TradingInstances | undefined): void {
+  function instances() {
+    const ready = getInstances();
+    if (!ready) throw Object.assign(new Error('交易工作台正在初始化'), { statusCode: 503 });
+    return ready;
+  }
+
+  app.addHook('onRequest', async (req, reply) => {
+    if (!req.url.startsWith('/api/')) return;
+    reply.header('Cache-Control', 'no-store');
+    if (req.headers.origin && req.headers.origin !== `${req.protocol}://${req.host}`) {
+      return reply.status(403).send({ error: '请从交易工作台访问此接口' });
+    }
+  });
   app.get('/api/health', async () => {
+    instances();
     return { ok: true, timestamp: new Date().toISOString() };
   });
 
-  app.get('/api/overview', async (req) => {
+  app.get('/api/instances', async () => instances().list());
+  app.post('/api/instances', async (req, reply) => {
+    const body = z.object({ name: instanceNameSchema }).safeParse(req.body);
+    if (!body.success) {
+      return reply.status(400).send({ error: body.error.issues[0]?.message ?? '实例名称无效' });
+    }
+    return reply.status(201).send(instances().create(body.data.name));
+  });
+
+  const streams = new Set<ServerResponse>();
+  app.decorateRequest('tradingInstance');
+  app.addHook('preClose', async () => {
+    getInstances()?.stopAll();
+    for (const stream of streams) stream.end();
+  });
+
+  app.register(async (scope) => {
+    scope.addHook('onRequest', async (req) => {
+      req.tradingInstance = instances().defaultInstance;
+    });
+    registerTradingRoutes(scope, streams);
+  }, { prefix: '/api' });
+
+  app.register(async (scope) => {
+    scope.addHook('onRequest', async (req, reply) => {
+      const { instanceId } = req.params as { instanceId: string };
+      const instance = instances().get(instanceId);
+      if (!instance) return reply.status(404).send({ error: '交易实例不存在' });
+      req.tradingInstance = instance;
+    });
+    registerTradingRoutes(scope, streams);
+  }, { prefix: '/api/instances/:instanceId' });
+}
+
+function registerTradingRoutes(app: FastifyInstance, streams: Set<ServerResponse>): void {
+  app.get('/overview', async (req) => {
+    const { engine } = req.tradingInstance;
     const query = req.query as { refresh?: string };
     if (query.refresh === '1') {
       await engine.refreshChainState().catch(() => undefined);
@@ -46,11 +100,47 @@ export function registerApiRoutes(
     return engine.getOverview();
   });
 
-  app.get('/api/config', async () => {
+  app.get('/config', async (req) => {
+    const { engine } = req.tradingInstance;
     return engine.getConfig();
   });
 
-  app.put('/api/config', async (req, reply) => {
+  app.get('/env', async (req) => {
+    const { engine } = req.tradingInstance;
+    return engine.getOverview().env;
+  });
+
+  app.put('/env', async (req, reply) => {
+    const { engine } = req.tradingInstance;
+    try {
+      const parsed = envEditableSchema.parse(req.body);
+      return await engine.updateEnvOverrides(parsed);
+    } catch (err) {
+      if (err instanceof ZodError) {
+        return reply.status(400).send({
+          error: '环境参数校验失败',
+          details: err.errors.map((e) => `${e.path.join('.')}: ${e.message}`),
+        });
+      }
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : '保存环境覆盖失败',
+      });
+    }
+  });
+
+  app.delete('/env', async (req, reply) => {
+    const { engine } = req.tradingInstance;
+    try {
+      return await engine.resetEnvOverrides();
+    } catch (err) {
+      return reply.status(400).send({
+        error: err instanceof Error ? err.message : '恢复默认环境参数失败',
+      });
+    }
+  });
+
+  app.put('/config', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       const parsed = tradingConfigSchema.parse(req.body);
       const saved = engine.updateConfig(parsed);
@@ -68,7 +158,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/engine/start', async (_req, reply) => {
+  app.post('/engine/start', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       await engine.start();
       return engine.getOverview();
@@ -79,12 +170,14 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/engine/stop', async () => {
+  app.post('/engine/stop', async (req) => {
+    const { engine } = req.tradingInstance;
     engine.stop('控制台手动停止');
     return engine.getOverview();
   });
 
-  app.post('/api/pool/lock-price', async (_req, reply) => {
+  app.post('/pool/lock-price', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       const { pool } = await engine.refreshChainState();
       if (!pool) {
@@ -103,7 +196,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/pool/detect-tax', async (_req, reply) => {
+  app.post('/pool/detect-tax', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       return await engine.detectPoolTaxes();
     } catch (err) {
@@ -113,11 +207,13 @@ export function registerApiRoutes(
     }
   });
 
-  app.get('/api/wallets', async () => {
+  app.get('/wallets', async (req) => {
+    const { engine } = req.tradingInstance;
     return engine.getWalletsCached();
   });
 
-  app.post('/api/wallets/refresh', async (_req, reply) => {
+  app.post('/wallets/refresh', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       const result = await engine.refreshChainState();
       return {
@@ -131,7 +227,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/wallets/import', async (req, reply) => {
+  app.post('/wallets/import', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       const body = importWalletsSchema.parse(req.body);
       const rawKeys = body.keysText
@@ -146,7 +243,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/wallets/remove', async (req, reply) => {
+  app.post('/wallets/remove', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       const body = removeWalletsSchema.parse(req.body);
       return await engine.removeWallets(body.addresses);
@@ -157,7 +255,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/wallets/funder', async (req, reply) => {
+  app.post('/wallets/funder', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       const body = setFunderSchema.parse(req.body);
       return await engine.setFunderPrivateKey(body.privateKey);
@@ -168,7 +267,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/wallets/approve', async (_req, reply) => {
+  app.post('/wallets/approve', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       return await engine.approveAllWallets();
     } catch (err) {
@@ -178,7 +278,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/wallets/fund', async (_req, reply) => {
+  app.post('/wallets/fund', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       return await engine.fundLowGasWallets();
     } catch (err) {
@@ -188,7 +289,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/wallets/fund-tokens', async (_req, reply) => {
+  app.post('/wallets/fund-tokens', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       return await engine.fundLowTokenWallets();
     } catch (err) {
@@ -198,7 +300,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/wallets/transfer', async (req, reply) => {
+  app.post('/wallets/transfer', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       const body = transferSchema.parse(req.body);
       const results = await engine.transferFromFunder(body);
@@ -210,7 +313,8 @@ export function registerApiRoutes(
     }
   });
 
-  app.post('/api/wallets/collect', async (req, reply) => {
+  app.post('/wallets/collect', async (req, reply) => {
+    const { engine } = req.tradingInstance;
     try {
       const body = collectSchema.parse(req.body);
       const results = await engine.collectToFunder(body);
@@ -222,22 +326,27 @@ export function registerApiRoutes(
     }
   });
 
-  app.get('/api/trades', async (req) => {
+  app.get('/trades', async (req) => {
+    const { store } = req.tradingInstance;
     const query = req.query as { limit?: string };
     const limit = Math.min(Math.max(Number(query.limit || 100), 1), 500);
     return store.readRecentTrades(limit);
   });
 
-  app.get('/api/logs', async (req) => {
+  app.get('/logs', async (req) => {
+    const { store } = req.tradingInstance;
     const query = req.query as { limit?: string };
     const limit = Math.min(Math.max(Number(query.limit || 120), 1), 500);
     return store.readRecentLogs(limit);
   });
 
-  app.get('/api/events', async (req, reply) => {
+  app.get('/events', async (req, reply) => {
+    const { engine } = req.tradingInstance;
+    reply.hijack();
+    streams.add(reply.raw);
     reply.raw.writeHead(200, {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
       Connection: 'keep-alive',
     });
 
@@ -262,14 +371,13 @@ export function registerApiRoutes(
       reply.raw.write(': heartbeat\n\n');
     }, 15_000);
 
-    req.raw.on('close', () => {
+    reply.raw.once('close', () => {
+      streams.delete(reply.raw);
       clearInterval(heartbeat);
       engine.off('overview', onOverview);
       engine.off('wallets', onWallets);
       engine.off('trade', onTrade);
       engine.off('log', onLog);
     });
-
-    return reply;
   });
 }

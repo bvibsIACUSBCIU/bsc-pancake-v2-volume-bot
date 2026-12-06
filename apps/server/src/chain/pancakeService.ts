@@ -51,8 +51,8 @@ export interface DetectedTaxResult {
 }
 
 export class PancakeService {
-  private readonly env: LoadedEnv;
-  private readonly rpc: RpcManager;
+  private env: LoadedEnv;
+  private rpc: RpcManager;
   private readonly walletStore: WalletStore;
   private tokenAMeta: TokenMeta | null = null;
   private tokenBMeta: TokenMeta | null = null;
@@ -64,18 +64,30 @@ export class PancakeService {
     this.rpc = new RpcManager(env.rpcUrl, env.fallbackRpcUrl, env.chainId);
   }
 
+  reloadEnv(nextEnv: LoadedEnv): void {
+    this.env = nextEnv;
+    this.rpc = new RpcManager(nextEnv.rpcUrl, nextEnv.fallbackRpcUrl, nextEnv.chainId);
+    this.tokenAMeta = null;
+    this.tokenBMeta = null;
+    this.resolvedPairAddress = null;
+  }
+
   getEnvValidation(): EnvValidationResult {
     const wallets = this.walletStore.getWallets();
     const missingItems = [...this.env.validation.missingItems];
+    const funderConfigured = this.walletStore.getFunderPrivateKey() !== null;
     if (wallets.length === 0) {
-      missingItems.push('尚未导入交易钱包（请在页面“钱包资产监控”导入 1-200 个钱包，或在 .env 配置 WALLET_PRIVATE_KEYS）');
+      missingItems.push('尚未导入交易钱包（请在“钱包资产”导入 1–200 个钱包）');
+    }
+    if (this.env.profile === 'instance' && !funderConfigured) {
+      missingItems.push('尚未配置主钱包（请在“钱包资产”导入）');
     }
     return {
       ...this.env.validation,
       configured: missingItems.length === 0,
       missingItems,
       walletCount: wallets.length,
-      funderConfigured: this.walletStore.getFunderPrivateKey() !== null,
+      funderConfigured,
     };
   }
 

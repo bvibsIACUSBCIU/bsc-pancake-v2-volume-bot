@@ -15,14 +15,10 @@ import {
 import type { ReactNode } from 'react';
 import type { OverviewResponse, TradeRecord } from '../types';
 import { numberText, percent, timeText } from '../lib/format';
+import { engineLabel, STRATEGY_LABEL } from '../lib/overview';
 import { ActivityChart } from './ActivityChart';
 import { CoinEngraving } from './CoinEngraving';
 import { EmptyState, ExplorerLink, Pill } from './Shared';
-
-export function engineLabel(engine: OverviewResponse['engine'] | undefined) {
-  if (!engine) return '等待连接';
-  return engine.running ? (engine.busy ? '执行交易中' : '运行待命中') : '已停止';
-}
 
 function Metric({
   label,
@@ -166,10 +162,23 @@ export function Overview({
           <dl className="engine-details">
             <div>
               <dt>
-                <CalendarCheck2 size={14} />
-                下次执行
+                <Repeat2 size={14} />
+                当前策略
               </dt>
-              <dd className="number">{timeText(overview?.engine.nextRunAt)}</dd>
+              <dd>{config ? STRATEGY_LABEL[config.strategyMode] : '—'}</dd>
+            </div>
+            <div>
+              <dt>
+                <CalendarCheck2 size={14} />
+                {config && config.strategyMode !== 'DYNAMIC_BALANCE' && overview?.engine.strategyEndsAt
+                  ? '策略截止'
+                  : '下次执行'}
+              </dt>
+              <dd className="number">
+                {config && config.strategyMode !== 'DYNAMIC_BALANCE' && overview?.engine.strategyEndsAt
+                  ? timeText(overview.engine.strategyEndsAt)
+                  : timeText(overview?.engine.nextRunAt)}
+              </dd>
             </div>
             <div>
               <dt>
@@ -186,6 +195,19 @@ export function Overview({
                 )}
               </dd>
             </div>
+            {config && config.strategyMode !== 'DYNAMIC_BALANCE' && (
+              <div>
+                <dt>
+                  <Coins size={14} />
+                  目标价格
+                </dt>
+                <dd className="number">
+                  {Number(config.targetPriceAInB) > 0
+                    ? `${config.targetPriceAInB} ${symB}`
+                    : `${config.strategyDurationMinutes} 分钟限时`}
+                </dd>
+              </div>
+            )}
           </dl>
         </section>
       </div>

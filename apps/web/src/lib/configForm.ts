@@ -6,8 +6,37 @@ type NumericKey = {
 export type ConfigForm = Omit<TradingConfig, NumericKey> & Record<NumericKey, string>;
 export type FormErrors = Partial<Record<keyof ConfigForm, string>>;
 export type FormChange = <K extends keyof ConfigForm>(key: K, value: ConfigForm[K]) => void;
+export type ConfigSection = 'strategy' | 'general';
+const strategyConfigKeys = new Set<keyof ConfigForm>([
+  'strategyMode',
+  'targetPriceAInB',
+  'strategyDurationMinutes',
+  'dailyTargetVolume',
+  'balanceWindowMinutes',
+  'windowBalanceStrengthPct',
+  'walletRebalanceThresholdPct',
+  'priceAnchorEnabled',
+  'referencePriceAInB',
+  'maxPriceDeviationPct',
+]);
+
+export function editsForSection(
+  edits: Partial<ConfigForm>,
+  section: ConfigSection,
+  saved?: ConfigForm | null
+) {
+  return Object.fromEntries(
+    (Object.keys(edits) as (keyof ConfigForm)[])
+      .filter(
+        (key) =>
+          strategyConfigKeys.has(key) === (section === 'strategy') && edits[key] !== saved?.[key]
+      )
+      .map((key) => [key, edits[key]])
+  ) as Partial<ConfigForm>;
+}
 
 const limits = {
+  strategyDurationMinutes: [1, 10080, true],
   dailyMaxTrades: [1, 100000, true],
   minIntervalSec: [2, 86400, true],
   maxIntervalSec: [2, 86400, true],
@@ -72,13 +101,14 @@ export function validateForm(form: ConfigForm): FormErrors {
     'autoFundMinTokenB',
     'autoFundTargetTokenB',
     'referencePriceAInB',
+    'targetPriceAInB',
   ] as const;
   for (const key of positive) {
     if (!Number.isFinite(Number(form[key])) || Number(form[key]) <= 0)
       errors[key] = '请输入大于 0 的数值';
   }
   for (const key of nonNegative) {
-    if (key === 'referencePriceAInB' && form[key] === '') continue;
+    if ((key === 'referencePriceAInB' || key === 'targetPriceAInB') && form[key] === '') continue;
     if (!form[key].trim() || !Number.isFinite(Number(form[key])) || Number(form[key]) < 0)
       errors[key] = '请输入非负数值';
   }
