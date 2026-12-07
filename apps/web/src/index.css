@@ -279,12 +279,12 @@ input,
   min-width: 0;
 }
 .topbar {
-  height: 62px;
+  min-height: 62px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 0 clamp(20px, 3.1vw, 52px);
+  padding: 8px clamp(20px, 3.1vw, 52px);
   border-bottom: 1px solid var(--rule);
   background: #fbfcf9;
 }
@@ -309,6 +309,7 @@ input,
   color: var(--ink);
 }
 .topbar-status {
+  flex: none;
   gap: 17px;
   font-size: 12px;
   color: #505c52;
@@ -320,150 +321,32 @@ input,
 .topbar-context .breadcrumb {
   flex: none;
 }
-.instances-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: 16px;
-}
-.instance-card {
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-  padding: clamp(15px, 2vw, 22px);
-}
-.instance-card-heading,
-.instance-card-mode,
-.instance-target,
-.instance-card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.instance-card-heading {
-  align-items: flex-start;
-}
-.instance-card-heading h2 {
-  font-size: 17px;
-}
-.instance-card-heading h2,
-.instance-card-heading p,
-.instance-volume,
-.instance-card-error {
-  overflow-wrap: anywhere;
-}
-.instance-card-heading p,
-.instance-card-mode,
-.instance-volume,
-.instance-metrics,
-.instance-card-footer small,
-.instance-card-loading {
-  color: var(--muted);
-  font-size: 12px;
-}
-.instance-card-heading p {
-  margin-top: 4px;
-}
-.instance-card-mode {
-  justify-content: flex-start;
-  flex-wrap: wrap;
-}
-.instance-volume {
-  display: grid;
-  gap: 6px;
-  padding: 13px 14px;
-  border-radius: 8px;
-  background: #eff3ec;
-}
-.instance-volume strong {
-  color: var(--ink);
-  font-size: clamp(23px, 2.3vw, 29px);
-  line-height: 1.2;
-}
-.instance-volume strong,
-.instance-target,
-.instance-metrics dd {
-  font-variant-numeric: tabular-nums;
-}
-.instance-volume progress {
-  appearance: none;
-  width: 100%;
-  height: 5px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 5px;
-  background: #dce4d9;
-  color: #608066;
-}
-.instance-volume progress::-webkit-progress-bar {
-  background: #dce4d9;
-}
-.instance-volume progress::-webkit-progress-value {
-  background: #608066;
-}
-.instance-volume progress::-moz-progress-bar {
-  background: #608066;
-}
-.instance-metrics {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 13px;
-}
-.instance-metrics dt {
-  overflow-wrap: anywhere;
-}
-.instance-metrics dt span {
-  font-size: 10px;
-}
-.instance-metrics dd {
-  margin-top: 4px;
-  color: var(--ink);
-  font-size: 15px;
-  font-weight: 600;
-}
-.instance-card-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: #f5ebe5;
-  color: #874936;
-  font-size: 12px;
-}
-.instance-card-error svg {
-  margin-top: 2px;
-}
-.instance-card-footer {
-  padding-top: 11px;
-  border-top: 1px solid var(--rule);
-  margin-top: auto;
-}
-.instance-card-footer .text-link {
-  white-space: nowrap;
-}
 .instance-switcher {
   display: flex;
   min-width: 0;
-  gap: 5px;
+  align-items: flex-start;
+  gap: 6px;
 }
-.instance-switcher select,
+.instance-options {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px;
+}
+.instance-option,
 .instance-switcher > button {
-  height: 32px;
+  min-height: 32px;
   border: 1px solid var(--rule);
   border-radius: 6px;
   background: var(--paper);
   color: var(--forest);
 }
-.instance-switcher select {
+.instance-option {
   min-width: 0;
-  max-width: 215px;
-  padding-inline: 8px;
+  max-width: 100%;
+  padding: 4px 10px;
   font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .instance-switcher > button {
   display: grid;
@@ -471,8 +354,13 @@ input,
   place-items: center;
 }
 .instance-switcher > button:hover,
-.instance-switcher select:hover {
+.instance-option:hover {
   background: var(--tint);
+}
+.instance-option[aria-pressed='true'] {
+  border-color: var(--forest);
+  background: var(--forest);
+  color: var(--paper);
 }
 .instance-dialog {
   width: min(390px, calc(100% - 28px));
@@ -2069,9 +1957,6 @@ h2 .count {
   }
 }
 @media (max-width: 600px) {
-  .instances-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .main-content {
     padding-inline: 14px;
   }
@@ -2080,13 +1965,11 @@ h2 .count {
   }
   .topbar {
     padding-inline: 15px;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px 12px;
   }
   .topbar-context .breadcrumb:has(+ .instance-switcher) {
     display: none;
-  }
-  .topbar-status {
-    flex: none;
   }
   .page-heading {
     flex-wrap: wrap;

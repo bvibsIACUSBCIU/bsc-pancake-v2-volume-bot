@@ -3,7 +3,6 @@ import {
   Activity,
   ChartCandlestick,
   ChevronRight,
-  LayoutGrid,
   ListOrdered,
   PanelsTopLeft,
   Route,
@@ -16,7 +15,6 @@ import { shortAddress } from '../lib/format';
 import { ExplorerLink } from './Shared';
 
 const pages = {
-  instances: { label: '实例总览', icon: LayoutGrid },
   overview: { label: '运行总览', icon: Activity },
   strategy: { label: '策略配置', icon: SlidersHorizontal },
   general: { label: '通用配置', icon: Settings2 },
@@ -32,16 +30,15 @@ const connectionLabels = {
 };
 export type Page = keyof typeof pages;
 export const pageTitle = (page: Page) => pages[page].label;
-function currentPage(): Page | null {
+function currentPage(): Page {
   const key = window.location.hash.slice(1);
-  return Object.hasOwn(pages, key) ? (key as Page) : null;
+  return Object.hasOwn(pages, key) ? (key as Page) : 'overview';
 }
-export function usePage(defaultPage: Page = 'overview') {
-  const [route, setRoute] = useState(currentPage);
-  const page = route ?? defaultPage;
+export function usePage() {
+  const [page, setPage] = useState(currentPage);
   useEffect(() => {
     function navigate() {
-      setRoute(currentPage());
+      setPage(currentPage());
       window.scrollTo(0, 0);
     }
     window.addEventListener('hashchange', navigate);
@@ -65,7 +62,7 @@ export function Workspace({
   children,
 }: {
   page: Page;
-  connection?: keyof typeof connectionLabels;
+  connection: keyof typeof connectionLabels;
   chainId?: number;
   router?: string;
   strategyDirty: boolean;
@@ -87,7 +84,7 @@ export function Workspace({
         跳至主要内容
       </a>
       <aside className="sidebar">
-        <a className="brand" href="#instances">
+        <a className="brand" href="#overview">
           <span className="brand-mark">
             <ChartCandlestick size={25} strokeWidth={2.25} />
           </span>
@@ -122,7 +119,7 @@ export function Workspace({
             );
           })}
         </nav>
-        {page !== 'instances' && <div className="router-info">
+        <div className="router-info">
           <span className="router-icon">
             <Route size={17} />
           </span>
@@ -134,7 +131,7 @@ export function Workspace({
               <small>等待读取地址</small>
             )}
           </div>
-        </div>}
+        </div>
       </aside>
       <div className="workspace-body">
         <header className="topbar">
@@ -147,7 +144,7 @@ export function Workspace({
             </div>
             {instanceControls}
           </div>
-          {connection && <div className="topbar-status">
+          <div className="topbar-status">
             <span className="network" title={chainId ? 'Chain ID ' + chainId : 'BNB Smart Chain'}>
               <i className="chain-symbol" />
               {chainId && chainId !== 56 ? 'Chain ' + chainId : 'BSC 主网'}
@@ -156,7 +153,7 @@ export function Workspace({
               <i className={'status-dot ' + (connection === 'live' ? 'green' : 'amber')} />
               {connectionLabels[connection]}
             </span>
-          </div>}
+          </div>
         </header>
         <main id="main-content" className="main-content" tabIndex={-1}>
           {children}

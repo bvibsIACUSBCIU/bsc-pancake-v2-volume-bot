@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type Ref } from 'react';
 import { Plus } from 'lucide-react';
 import { instancesApi } from '../api/client';
 import type { TradingInstanceInfo } from '../types';
@@ -6,11 +6,12 @@ import type { TradingInstanceInfo } from '../types';
 interface InstanceSwitcherProps {
   instances: TradingInstanceInfo[];
   activeId: string;
+  activeButtonRef: Ref<HTMLButtonElement>;
   onSwitch: (id: string) => void;
   onCreate: (instance: TradingInstanceInfo) => void;
 }
 
-export function InstanceSwitcher({ instances, activeId, onSwitch, onCreate }: InstanceSwitcherProps) {
+export function InstanceSwitcher({ instances, activeId, activeButtonRef, onSwitch, onCreate }: InstanceSwitcherProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
@@ -34,9 +35,22 @@ export function InstanceSwitcher({ instances, activeId, onSwitch, onCreate }: In
 
   return (
     <div className="instance-switcher">
-      <select aria-label="交易实例" value={activeId} onChange={(event) => onSwitch(event.target.value)}>
-        {instances.map((instance) => <option key={instance.id} value={instance.id}>{instance.name}</option>)}
-      </select>
+      <nav className="instance-options" aria-label="交易实例">
+        {instances.map(({ id, name }) => (
+          <button
+            key={id}
+            ref={id === activeId ? activeButtonRef : undefined}
+            type="button"
+            className="instance-option"
+            aria-pressed={id === activeId}
+            onClick={() => {
+              if (id !== activeId) onSwitch(id);
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </nav>
       <button
         type="button"
         aria-label="添加实例"

@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CalendarDays, Play, RefreshCw, Square, Unplug } from 'lucide-react';
 import { createInstanceApi, instancesApi } from './api/client';
 import { ConfigPanel } from './components/ConfigPanel';
 import { EnvPanel } from './components/EnvPanel';
 import { GeneralConfigPanel } from './components/GeneralConfigPanel';
 import { InstanceSwitcher } from './components/InstanceSwitcher';
-import { InstancesOverview } from './components/InstancesOverview';
 import { Overview } from './components/Overview';
 import { EmptyState, Pill } from './components/Shared';
 import { pageTitle, usePage, Workspace, type Page } from './components/Workspace';
@@ -51,7 +50,7 @@ function envToEditable(env: OverviewResponse['env']): EnvEditableConfig {
 
 export function App(): React.ReactElement {
   const [instances, setInstances] = useState<TradingInstanceInfo[]>([]);
-  const page = usePage(instances.length > 1 ? 'instances' : 'overview');
+  const page = usePage();
   const [preferredId, setPreferredId] = useState(() => {
     try {
       return localStorage.getItem(INSTANCE_STORAGE_KEY);
@@ -62,6 +61,8 @@ export function App(): React.ReactElement {
   const [drafts, setDrafts] = useState<Record<string, InstanceDraft>>({});
   const [listError, setListError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  const restoreInstanceFocus = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -84,6 +85,13 @@ export function App(): React.ReactElement {
   }
 
   const active = instances.find(({ id }) => id === preferredId) ?? instances[0];
+  useLayoutEffect(() => {
+    if (restoreInstanceFocus.current) {
+      selectedButton.current?.focus({ preventScroll: true });
+      restoreInstanceFocus.current = false;
+    }
+  }, [active?.id]);
+
   if (!active) {
     return (
       <Workspace page={page} connection={listError ? 'offline' : 'connecting'} strategyDirty={false} generalDirty={false}>
@@ -101,23 +109,21 @@ export function App(): React.ReactElement {
   }
 
   const instanceControls = (
-    <InstanceSwitcher instances={instances} activeId={active.id} onSwitch={(id) => {
-      selectInstance(id);
-      if (page === 'instances') window.location.hash = 'overview';
-    }} onCreate={(instance) => {
-      setInstances((previous) => [...previous, instance]);
-      selectInstance(instance.id);
-      window.location.hash = 'env';
-    }} />
+    <InstanceSwitcher
+      instances={instances}
+      activeId={active.id}
+      activeButtonRef={selectedButton}
+      onSwitch={(id) => {
+        restoreInstanceFocus.current = true;
+        selectInstance(id);
+      }}
+      onCreate={(instance) => {
+        setInstances((previous) => [...previous, instance]);
+        selectInstance(instance.id);
+        window.location.hash = 'env';
+      }}
+    />
   );
-
-  if (page === 'instances') {
-    return (
-      <Workspace page={page} strategyDirty={false} generalDirty={false} instanceControls={instanceControls}>
-        <InstancesOverview instances={instances} onOpen={selectInstance} />
-      </Workspace>
-    );
-  }
 
   return (
     <InstanceWorkspace
@@ -136,7 +142,7 @@ export function App(): React.ReactElement {
 
 function InstanceWorkspace({ instance, page, draft, updateDraft, instanceControls }: {
   instance: TradingInstanceInfo;
-  page: Exclude<Page, 'instances'>;
+  page: Page;
   draft: InstanceDraft;
   updateDraft: (update: (current: InstanceDraft) => InstanceDraft) => void;
   instanceControls: React.ReactNode;
